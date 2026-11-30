@@ -28,6 +28,7 @@ export default function FlightPanel({ flight, readOnly }: { flight: FlightEventI
     }
 
     const { status, main } = flight
+    if (!main && status === 'ADMIN') return null
     const change = (
         <button type="button" disabled={readOnly} onClick={() => setEditing(!editing)} className="underline underline-offset-4 hover:text-sage cursor-pointer disabled:cursor-not-allowed">
             Change
