@@ -2,11 +2,11 @@
 
 import { revalidatePath } from 'next/cache'
 import { db } from '@/lib/db'
-import { getAuthenticatedAdmin } from '@/lib/auth'
+import { getAuthenticatedAdmin, getOptionalAuthenticatedFamily } from '@/lib/auth'
 import { logAuditEvent } from '@/lib/audit'
 import { refreshFlightAndRecord } from '@/lib/flightData'
-import { CABO_AIRPORT } from '@/lib/flightLookup'
-import { flightLabel } from '@/lib/flights'
+import { addDays, CABO_AIRPORT } from '@/lib/flightLookup'
+import { departDateOf, flightLabel, resolveFlightTimes, sameFlightTimes } from '@/lib/flights'
 import { isValidDate, isValidTime } from '@/lib/itinerary'
 
 type Result = { error?: string; message?: string }
@@ -84,4 +84,57 @@ export async function refreshFlightFromAirline(flightId: string): Promise<Result
     console.error('Flight refresh error:', error)
     return { error: 'Failed to refresh the flight.' }
   }
+}
+
+export interface ReportTimesInput {
+  departTime: string
+  arriveTime: string
+  arriveDate: string // Empty when it lands the day it takes off
+}
+
+/**
+ * A family says these are their times for a flight, from the itinerary: saved as a report for each
+ * of the family's guests on it. An admin impersonating the family can do it too, as on the RSVP form.
+ */
+export async function reportFlightTimes(flightId: string, input: ReportTimesInput): Promise<Result> {
+  const family = await getOptionalAuthenticatedFamily()
+  if (!family) return { error: 'Please log in again.' }
+
+  const flight = await db.flight.findUnique({ where: { id: flightId }, include: { reports: true } })
+  const column = flight?.direction === 'ARRIVAL' ? 'arrivalFlightId' : 'departureFlightId'
+  const guests = family.guests.filter((g) => g[column] === flightId)
+  if (!flight || !guests.length) return { error: 'That flight is no longer on your RSVP.' }
+
+  const { departTime, arriveTime } = input
+  if (!isValidTime(departTime) || !isValidTime(arriveTime)) return { error: 'Enter both times.' }
+  const departDate = departDateOf(flight)
+  const arriveDate = input.arriveDate && input.arriveDate !== departDate ? input.arriveDate : null
+  if (arriveDate && (!isValidDate(arriveDate) || ![addDays(departDate, -1), addDays(departDate, 1)].includes(arriveDate))) {
+    return { error: 'The arrival date must be within a day of the departure.' }
+  }
+
+  const times = { departTime, arriveDate, arriveTime }
+  const guestIds = guests.map((g) => g.id)
+  const others = resolveFlightTimes(flight, flight.reports.filter((r) => !guestIds.includes(r.guestId)))
+  const verb = others.source !== 'NONE' && sameFlightTimes(flight, others, times) ? 'confirmed' : 'reported'
+  await db.$transaction(
+    guestIds.map((guestId) =>
+      db.flightReport.upsert({
+        where: { flightId_guestId: { flightId, guestId } },
+        create: { flightId, guestId, ...times },
+        update: times,
+      })
+    )
+  )
+  await logAuditEvent({
+    familyId: family.id,
+    actorType: 'GUEST',
+    actorName: family.name,
+    eventType: 'FLIGHT_UPDATED',
+    description: `${guests.map((g) => g.name).join(', ')} ${verb} times for ${flightLabel(flight)}: departs ${departTime}, arrives ${arriveDate ? `${arriveDate} ` : ''}${arriveTime}.`,
+    details: { flightId, guestIds, ...times },
+  })
+  revalidatePath('/itinerary')
+  revalidatePath('/admin')
+  return {}
 }
