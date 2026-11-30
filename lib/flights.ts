@@ -39,7 +39,7 @@ export interface ResolvedFlight extends FlightTimes {
 }
 
 /** The date a flight takes off: the airline data knows it; otherwise ARRIVAL dates are landing dates */
-const departDateOf = (flight: FlightRecord) => flight.apiDepartDate ?? flight.date
+export const departDateOf = (flight: FlightRecord) => flight.apiDepartDate ?? flight.date
 
 /** Reports leave arriveDate out when it's the takeoff date, so compare with that filled in */
 const timesKey = (t: FlightTimes, departDate: string) => `${t.departTime}|${t.arriveDate ?? departDate}|${t.arriveTime}`
@@ -51,13 +51,17 @@ const airlineTimes = (f: FlightRecord): FlightTimes | null =>
 
 const NO_TIMES: FlightTimes = { departTime: null, arriveDate: null, arriveTime: null }
 
+/** Whether two sets of times for this flight are the same, reading a missing arriveDate as the takeoff date */
+export const sameFlightTimes = (flight: FlightRecord, a: FlightTimes, b: FlightTimes) =>
+  timesKey(a, departDateOf(flight)) === timesKey(b, departDateOf(flight))
+
 /**
- * The times `viewerGuestId` sees (or the admin, when omitted). Order: the admin's times, the viewer's
- * own report, then a vote between the airline data and guests' reports. The airline data counts as
- * one vote and wins ties, so one guest who says "mine are different" changes only their own page
- * until a second guest agrees with them.
+ * The times a family of `viewerGuestIds` sees (or the admin, when there are none). Order: the
+ * admin's times, the family's own latest report, then a vote between the airline data and guests'
+ * reports. The airline data counts as one vote and wins ties, so one guest who says "mine are
+ * different" changes only their own page until a second guest agrees with them.
  */
-export function resolveFlightTimes(flight: FlightRecord, reports: ReportRecord[], viewerGuestId?: string): ResolvedFlight {
+export function resolveFlightTimes(flight: FlightRecord, reports: ReportRecord[], viewerGuestIds: string[] = []): ResolvedFlight {
   const departDate = departDateOf(flight)
   const airline = airlineTimes(flight)
 
@@ -83,7 +87,9 @@ export function resolveFlightTimes(flight: FlightRecord, reports: ReportRecord[]
     )
   }
 
-  const own = viewerGuestId ? reports.find((r) => r.guestId === viewerGuestId) : undefined
+  const own = reports
+    .filter((r) => viewerGuestIds.includes(r.guestId))
+    .sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime())[0]
   if (own) return finish(own, 'YOURS')
 
   // Vote: each distinct set of reported times, plus one vote for the airline data
@@ -101,6 +107,19 @@ export function resolveFlightTimes(flight: FlightRecord, reports: ReportRecord[]
   )[0]
   if (!winner) return finish(NO_TIMES, 'NONE')
   return finish(winner.times, winner.airline && winner.votes === 1 ? 'AIRLINE' : 'GUESTS')
+}
+
+/**
+ * How many minutes the origin's clock is ahead of UTC at takeoff, from the UTC time the airline data
+ * also holds (OAG's departure.date/time.utc, FlightAware's scheduled_out); null without airline data
+ */
+export function originUtcOffset(flight: { apiDepartDate: string | null; apiDepartTime: string | null; apiRaw: unknown }) {
+  const raw = flight.apiRaw as { departure?: { date?: { utc?: string }; time?: { utc?: string } }; scheduled_out?: string } | null
+  const oag = raw?.departure?.date?.utc && raw.departure.time?.utc && `${raw.departure.date.utc}T${raw.departure.time.utc}:00Z`
+  const utc = raw?.scheduled_out ?? oag
+  if (!utc || !flight.apiDepartDate || !flight.apiDepartTime) return null
+  const offset = (Date.parse(`${flight.apiDepartDate}T${flight.apiDepartTime}:00Z`) - Date.parse(utc)) / 60_000
+  return Number.isNaN(offset) ? null : offset
 }
 
 export interface GuestFlightFields {

@@ -7,6 +7,7 @@ import {
   flightLinksStale,
   flightTargets,
   FlightRecord,
+  originUtcOffset,
   ReportRecord,
   resolveFlightTimes,
   shuttleWindows,
@@ -60,25 +61,40 @@ test('a report without arriveDate matches a same-day landing', () => {
 
 test('one dissenting guest changes only their own page', () => {
   const reports = [report('a', '09:00', '11:05')]
-  const others = resolveFlightTimes(flight(), reports, 'b')
+  const others = resolveFlightTimes(flight(), reports, ['b'])
   assert.deepEqual([others.source, times(others), others.conflict], ['AIRLINE', '08:50-10:53', true])
-  const own = resolveFlightTimes(flight(), reports, 'a')
+  const own = resolveFlightTimes(flight(), reports, ['a'])
   assert.deepEqual([own.source, times(own)], ['YOURS', '09:00-11:05'])
 })
 
 test('two guests agreeing outvote the airline data', () => {
-  const r = resolveFlightTimes(flight(), [report('a', '09:00', '11:05'), report('b', '09:00', '11:05')], 'c')
+  const r = resolveFlightTimes(flight(), [report('a', '09:00', '11:05'), report('b', '09:00', '11:05')], ['c'])
   assert.deepEqual([r.source, times(r), r.confirmations], ['GUESTS', '09:00-11:05', 2])
 })
 
 test('with no airline data the first guest’s times are shared for others to confirm', () => {
   const none = flight({ apiStatus: 'NOT_FOUND', apiDepartTime: null, apiArriveTime: null, apiArriveDate: null, apiDepartDate: null })
-  const r = resolveFlightTimes(none, [report('a', '07:00', '09:30')], 'b')
+  const r = resolveFlightTimes(none, [report('a', '07:00', '09:30')], ['b'])
   assert.deepEqual([r.source, times(r), r.confirmations], ['GUESTS', '07:00-09:30', 1])
 })
 
+test('any guest in the viewing family makes the times theirs, the latest report winning', () => {
+  const reports = [report('a', '09:00', '11:05'), report('b', '09:10', '11:15'), report('c', '09:20', '11:25')]
+  const r = resolveFlightTimes(flight(), reports, ['b', 'a'])
+  assert.deepEqual([r.source, times(r)], ['YOURS', '09:10-11:15'])
+})
+
+test('originUtcOffset reads the UTC takeoff from OAG and FlightAware data', () => {
+  const oag = { departure: { date: { local: '2026-12-09', utc: '2026-12-09' }, time: { local: '08:50', utc: '14:50' } } }
+  assert.equal(originUtcOffset({ apiDepartDate: '2026-12-09', apiDepartTime: '08:50', apiRaw: oag }), -360)
+  const redEye = { scheduled_out: '2026-12-09T05:55:00Z' }
+  assert.equal(originUtcOffset({ apiDepartDate: '2026-12-08', apiDepartTime: '21:55', apiRaw: redEye }), -480)
+  assert.equal(originUtcOffset({ apiDepartDate: '2026-12-08', apiDepartTime: '21:55', apiRaw: null }), null)
+  assert.equal(originUtcOffset({ apiDepartDate: null, apiDepartTime: null, apiRaw: redEye }), null)
+})
+
 test('admin times beat everything, including the viewer’s own report', () => {
-  const r = resolveFlightTimes(flight({ adminDepartTime: '08:45', adminArriveTime: '10:40' }), [report('a')], 'a')
+  const r = resolveFlightTimes(flight({ adminDepartTime: '08:45', adminArriveTime: '10:40' }), [report('a')], ['a'])
   assert.deepEqual([r.source, times(r), r.conflict], ['ADMIN', '08:45-10:40', true])
 })
 
