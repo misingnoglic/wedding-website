@@ -63,10 +63,15 @@ export default function Header() {
 
     const { isStandalone } = useInstallState();
 
-    const navLinks = [
+    const installLink = !isStandalone ? [{ href: "/install", label: "Install App" }] : [];
+    const adminLink = isAdmin ? [{ href: "/admin", label: "Admin" }] : [];
+
+    const navLinks = [...links, ...installLink, ...adminLink];
+    const mobileNavLinks = [
         ...links,
-        ...(!isStandalone ? [{ href: "/install", label: "Install App" }] : []),
-        ...(isAdmin ? [{ href: "/admin", label: "Admin" }] : []),
+        { href: "/currency", label: "Currency" },
+        ...installLink,
+        ...adminLink,
     ];
 
     return (
@@ -142,9 +147,9 @@ export default function Header() {
 
             {/* Mobile Navigation Menu */}
             {isOpen && (
-                <div className="md:hidden fixed top-0 left-0 w-full h-screen bg-white/95 backdrop-blur-lg z-[100] flex flex-col items-center justify-center">
-                    <nav className="flex flex-col space-y-8 text-center">
-                        {navLinks.map((link) => (
+                <div className="md:hidden fixed top-0 left-0 w-full h-screen bg-white/95 backdrop-blur-lg z-[100] flex flex-col items-center justify-center overflow-y-auto py-16">
+                    <nav className="flex flex-col space-y-6 text-center">
+                        {mobileNavLinks.map((link) => (
                             <Link
                                 key={link.href}
                                 href={link.href}

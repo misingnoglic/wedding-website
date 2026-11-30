@@ -1,14 +1,119 @@
-self.addEventListener('install', () => {
-    self.skipWaiting();
+const CACHE_NAME = 'ac-wedding-offline-v1';
+const PRECACHE_URLS = ['/currency', '/ac-logo.png', '/icon-192x192.png'];
+const OFFLINE_CACHEABLE_ROUTES = new Set(['/', '/currency', '/travel', '/faq', '/itinerary']);
+
+self.addEventListener('install', (event) => {
+  self.skipWaiting();
+  event.waitUntil(
+    caches
+      .open(CACHE_NAME)
+      .then((cache) =>
+        Promise.all(
+          PRECACHE_URLS.map((url) =>
+            cache.add(new Request(url, { cache: 'reload' })).catch(() => {})
+          )
+        )
+      )
+      .catch(() => {})
+  );
 });
 
-self.addEventListener('activate', () => {
-    // Optional: Get a list of all the current open windows/tabs under
-    // our service worker's control
+self.addEventListener('activate', (event) => {
+  event.waitUntil(
+    caches
+      .keys()
+      .then((keys) =>
+        Promise.all(
+          keys
+            .filter((key) => key.startsWith('ac-wedding-offline-') && key !== CACHE_NAME)
+            .map((key) => caches.delete(key))
+        )
+      )
+      .then(() => self.clients.claim())
+  );
 });
+
+function isStaticAsset(pathname) {
+  return (
+    pathname.startsWith('/_next/static/') ||
+    pathname.startsWith('/fonts/') ||
+    pathname === '/ac-logo.png' ||
+    pathname === '/icon-192x192.png' ||
+    pathname === '/icon-512x512.png' ||
+    pathname === '/badge.png'
+  );
+}
 
 self.addEventListener('fetch', (event) => {
-    // A dummy fetch event listener is required by some browsers to pass PWA installation requirements
+  const { request } = event;
+  if (request.method !== 'GET') return;
+
+  const url = new URL(request.url);
+  if (url.origin !== self.location.origin) return;
+
+  // 1. Exchange rates API: network-first, cache fallback for offline
+  if (url.pathname === '/api/rates') {
+    event.respondWith(
+      fetch(request)
+        .then((response) => {
+          if (response.ok) {
+            const copy = response.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put('/api/rates', copy)).catch(() => {});
+          }
+          return response;
+        })
+        .catch(() => caches.match('/api/rates').then((hit) => hit || Response.error()))
+    );
+    return;
+  }
+
+  // Never cache other API routes or authenticated/dynamic routes
+  if (
+    url.pathname.startsWith('/api/') ||
+    url.pathname.startsWith('/admin') ||
+    url.pathname.startsWith('/rsvp') ||
+    url.pathname.startsWith('/account') ||
+    url.pathname.startsWith('/login') ||
+    url.pathname.startsWith('/alerts')
+  ) {
+    return;
+  }
+
+  // 2. Immutable static assets (Next.js bundles, fonts, icons): cache-first
+  if (isStaticAsset(url.pathname)) {
+    event.respondWith(
+      caches.match(request).then((cached) => {
+        if (cached) return cached;
+        return fetch(request).then((response) => {
+          if (response.ok) {
+            const copy = response.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(request, copy)).catch(() => {});
+          }
+          return response;
+        });
+      })
+    );
+    return;
+  }
+
+  // 3. Offline-capable page navigations (HTML) & RSC soft navigations: network-first, cache fallback
+  if (OFFLINE_CACHEABLE_ROUTES.has(url.pathname)) {
+    const isRsc = request.headers.get('rsc') === '1';
+    if (request.mode === 'navigate' || isRsc) {
+      const cacheKey = isRsc ? `${url.origin}${url.pathname}?__sw_rsc=1` : `${url.origin}${url.pathname}`;
+      event.respondWith(
+        fetch(request)
+          .then((response) => {
+            if (response.ok) {
+              const copy = response.clone();
+              caches.open(CACHE_NAME).then((cache) => cache.put(cacheKey, copy)).catch(() => {});
+            }
+            return response;
+          })
+          .catch(() => caches.match(cacheKey).then((hit) => hit || Response.error()))
+      );
+    }
+  }
 });
 
 self.addEventListener('push', function (event) {

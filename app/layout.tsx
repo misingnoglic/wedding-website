@@ -9,6 +9,7 @@ import InstallPrompt from "./components/InstallPrompt";
 import VisitTracker from "./components/VisitTracker";
 import AnalyticsTracker from "./components/AnalyticsTracker";
 import ConsoleEasterEgg from "./components/ConsoleEasterEgg";
+import ServiceWorkerRegistrar from "./components/ServiceWorkerRegistrar";
 import { GoogleAnalytics } from '@next/third-parties/google';
 import { Analytics } from '@vercel/analytics/next';
 import { SpeedInsights } from '@vercel/speed-insights/next';
@@ -88,6 +89,7 @@ export default function RootLayout({
           <AnalyticsTracker />
         </Suspense>
         <ConsoleEasterEgg />
+        <ServiceWorkerRegistrar />
         <Header />
         <main className="flex-grow flex flex-col items-center w-full">
           {children}
