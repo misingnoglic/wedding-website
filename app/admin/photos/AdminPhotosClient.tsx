@@ -405,7 +405,7 @@ export default function AdminPhotosClient() {
         <div className="bg-white rounded-2xl border border-zinc-200 p-6 space-y-6">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <NumberField
-              label="Grouping cutoff (default 0.62)"
+              label="Grouping cutoff (default 0.54)"
               step={0.01}
               value={settingsDraft.groupingCutoff}
               onChange={(v) => setSettingsDraft({ ...settingsDraft, groupingCutoff: v })}
