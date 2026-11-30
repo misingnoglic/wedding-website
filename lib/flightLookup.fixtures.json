@@ -1,0 +1,221 @@
+{
+  "oag_AA1304_2026-12-09": {
+    "data": [
+      {
+        "carrier": {
+          "iata": "AA",
+          "icao": "AAL"
+        },
+        "flightNumber": 1304,
+        "departure": {
+          "airport": {
+            "iata": "DFW"
+          },
+          "date": {
+            "local": "2026-12-09",
+            "utc": "2026-12-09"
+          },
+          "time": {
+            "local": "08:50",
+            "utc": "14:50"
+          }
+        },
+        "arrival": {
+          "airport": {
+            "iata": "SJD"
+          },
+          "date": {
+            "local": "2026-12-09",
+            "utc": "2026-12-09"
+          },
+          "time": {
+            "local": "10:53",
+            "utc": "17:53"
+          }
+        },
+        "segmentInfo": {
+          "numberOfStops": 0,
+          "intermediateAirports": {
+            "iata": []
+          }
+        },
+        "codeshare": {}
+      },
+      {
+        "carrier": {
+          "iata": "AA",
+          "icao": "AAL"
+        },
+        "flightNumber": 1304,
+        "departure": {
+          "airport": {
+            "iata": "DFW"
+          },
+          "date": {
+            "local": "2026-12-09",
+            "utc": "2026-12-09"
+          },
+          "time": {
+            "local": "08:50",
+            "utc": "14:50"
+          }
+        },
+        "arrival": {
+          "airport": {
+            "iata": "DFW"
+          },
+          "date": {
+            "local": "2026-12-09",
+            "utc": "2026-12-09"
+          },
+          "time": {
+            "local": "15:45",
+            "utc": "21:45"
+          }
+        },
+        "segmentInfo": {
+          "numberOfStops": 1,
+          "intermediateAirports": {
+            "iata": [
+              {
+                "sequenceNumber": 0,
+                "station": "SJD"
+              }
+            ]
+          }
+        },
+        "codeshare": {}
+      },
+      {
+        "carrier": {
+          "iata": "AA",
+          "icao": "AAL"
+        },
+        "flightNumber": 1304,
+        "departure": {
+          "airport": {
+            "iata": "SJD"
+          },
+          "date": {
+            "local": "2026-12-09",
+            "utc": "2026-12-09"
+          },
+          "time": {
+            "local": "11:53",
+            "utc": "18:53"
+          }
+        },
+        "arrival": {
+          "airport": {
+            "iata": "DFW"
+          },
+          "date": {
+            "local": "2026-12-09",
+            "utc": "2026-12-09"
+          },
+          "time": {
+            "local": "15:45",
+            "utc": "21:45"
+          }
+        },
+        "segmentInfo": {
+          "numberOfStops": 0,
+          "intermediateAirports": {
+            "iata": []
+          }
+        },
+        "codeshare": {}
+      }
+    ]
+  },
+  "oag_BA4319_2026-12-09": {
+    "data": [
+      {
+        "carrier": {
+          "iata": "BA",
+          "icao": "BAW"
+        },
+        "flightNumber": 4319,
+        "departure": {
+          "airport": {
+            "iata": "DFW"
+          },
+          "date": {
+            "local": "2026-12-09",
+            "utc": "2026-12-09"
+          },
+          "time": {
+            "local": "08:50",
+            "utc": "14:50"
+          }
+        },
+        "arrival": {
+          "airport": {
+            "iata": "SJD"
+          },
+          "date": {
+            "local": "2026-12-09",
+            "utc": "2026-12-09"
+          },
+          "time": {
+            "local": "10:53",
+            "utc": "17:53"
+          }
+        },
+        "segmentInfo": {
+          "numberOfStops": 0,
+          "intermediateAirports": {
+            "iata": []
+          }
+        },
+        "codeshare": {
+          "operatingFlight": {
+            "code": "AA",
+            "serviceNumber": "1304",
+            "suffix": ""
+          }
+        }
+      }
+    ]
+  },
+  "flightaware_B6939": {
+    "scheduled": [
+      {
+        "ident_iata": "B6939",
+        "actual_ident_iata": null,
+        "origin_iata": "JFK",
+        "destination_iata": "SJD",
+        "scheduled_out": "2026-12-09T13:29:00Z",
+        "scheduled_in": "2026-12-09T19:45:00Z"
+      }
+    ]
+  },
+  "flightaware_AA1304_with_codeshares": {
+    "scheduled": [
+      {
+        "ident_iata": "BA4319",
+        "actual_ident_iata": "AA1304",
+        "origin_iata": "DFW",
+        "destination_iata": "SJD",
+        "scheduled_out": "2026-12-09T14:50:00Z",
+        "scheduled_in": "2026-12-09T17:53:00Z"
+      },
+      {
+        "ident_iata": "AA1304",
+        "actual_ident_iata": null,
+        "origin_iata": "DFW",
+        "destination_iata": "SJD",
+        "scheduled_out": "2026-12-09T14:50:00Z",
+        "scheduled_in": "2026-12-09T17:53:00Z"
+      },
+      {
+        "ident_iata": "AY3732",
+        "actual_ident_iata": "AA1304",
+        "origin_iata": "DFW",
+        "destination_iata": "SJD",
+        "scheduled_out": "2026-12-09T14:50:00Z",
+        "scheduled_in": "2026-12-09T17:53:00Z"
+      }
+    ]
+  }
+}
