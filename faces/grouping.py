@@ -90,19 +90,48 @@ def assess_face_quality(
     det_score: float,
     brightness: float,
     sharpness: float,
+    emb_norm: float | None = None,
+    frame_area: float | None = None,
 ) -> tuple[str, float, str | None]:
-    """Classify a detected face into ('grouped' | 'unsure') + 0..1 quality score."""
+    """Classify a detected face into ('grouped' | 'unsure') + 0..1 prominence/clarity score.
+
+    The returned quality score (stored in Face.qualityScore) combines ArcFace recognizability
+    (pre-normalization L2 norm), frontalness, prominence in the frame, sharpness, and brightness
+    so feeds like "Photos of me" can sort best/clearest portraits first.
+    """
     geom_ok, geom_reason = landmark_geometry_ok(box, lm)
 
-    size = float(min(box[2], box[3]))
+    bw, bh = float(box[2]), float(box[3])
+    size = min(bw, bh)
     front = frontalness(lm)
 
-    # Composite quality score (used for weighting centroids & picking clearest face to ask about)
-    size_s = min(1.0, size / 120.0)
-    bright_s = min(1.0, max(0.0, (brightness - 25.0) / 80.0))
-    sharp_s = min(1.0, sharpness / 120.0)
-    quality = float(0.35 * front + 0.30 * size_s + 0.20 * sharp_s + 0.15 * bright_s)
+    # 0..1 sub-scores for prominence & clarity
+    size_s = min(1.0, size / 180.0)
+    if frame_area and frame_area > 0:
+        rel_area = (bw * bh) / frame_area
+        # A face taking ~3% of frame area is a prominent foreground portrait
+        prominence_s = 0.6 * min(1.0, rel_area / 0.03) + 0.4 * size_s
+    else:
+        prominence_s = size_s
 
+    norm_s = (
+        min(1.0, max(0.0, (emb_norm - 15.0) / 14.0))
+        if emb_norm is not None
+        else 0.5
+    )
+    bright_s = min(1.0, max(0.0, (brightness - 25.0) / 80.0))
+    sharp_s = min(1.0, sharpness / 400.0)
+
+    quality = float(
+        0.30 * norm_s
+        + 0.25 * front
+        + 0.25 * prominence_s
+        + 0.12 * sharp_s
+        + 0.08 * bright_s
+    )
+
+    if emb_norm is not None and emb_norm < 16.5:
+        return "unsure", quality, "low_confidence"
     if not geom_ok and det_score < 0.88:
         return "unsure", quality * 0.5, geom_reason
     if size < 40.0:
@@ -111,7 +140,7 @@ def assess_face_quality(
         return "unsure", quality, "profile"
     if brightness < 35.0:
         return "unsure", quality, "too_dark"
-    if sharpness < 18.0:
+    if sharpness < 45.0:
         return "unsure", quality, "blurry"
     if not geom_ok:
         return "unsure", quality, geom_reason
