@@ -4,6 +4,22 @@
 import "dotenv/config";
 import { defineConfig, env } from "prisma/config";
 
+// Commands that can wipe or reshape a database only run against the dev
+// database. `.env` points DATABASE_URL at production, so a bare
+// `npx prisma migrate dev` would otherwise run there. Use
+// `npm run db:migrate-dev`, which points DATABASE_URL at DEV_DATABASE_URL.
+// This has no effect on `prisma generate` or other commands.
+const args = process.argv.slice(2);
+const risky =
+  (args.includes("migrate") && (args.includes("dev") || args.includes("reset"))) ||
+  (args.includes("db") && args.includes("push"));
+const devUrl = process.env.DEV_DATABASE_URL;
+if (risky && (!devUrl || process.env.DATABASE_URL !== devUrl)) {
+  throw new Error(
+    "This Prisma command only runs against DEV_DATABASE_URL. Use `npm run db:migrate-dev`.",
+  );
+}
+
 export default defineConfig({
   schema: "prisma/schema.prisma",
   migrations: {

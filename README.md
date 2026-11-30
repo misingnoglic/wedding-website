@@ -27,34 +27,60 @@ Schema changes go through Prisma Migrate. Every change is a reviewed SQL file in
 as it stood when we switched. It is marked as already applied in production and
 was never run there.
 
-Pass the database URL on each command instead of editing `.env`.
+Locally, `.env` holds two URLs: `DATABASE_URL` is **production** and
+`DEV_DATABASE_URL` is the dev database (a copy of production).
 
-1. **Make the migration against the dev database.** Edit `prisma/schema.prisma`, then:
+1. **Make the migration against dev.** Edit `prisma/schema.prisma`, then:
 
    ```bash
-   DATABASE_URL="$DEV_URL" npm run db:migrate -- --name describe_the_change
+   npm run db:migrate-dev -- --name describe_the_change
    ```
 
-   `db:migrate` runs `prisma migrate dev`. Only ever point it at the dev
-   database: it can reset the database it runs against.
-2. **Review and commit the SQL.** Read the new
-   `prisma/migrations/<timestamp>_<name>/migration.sql` and commit it with the
-   schema change.
-3. **Back up production first** whenever a migration drops or changes columns
-   (or drops tables), for example with a Neon branch or `pg_dump`.
+   This runs `prisma migrate dev` with `DATABASE_URL` pointed at
+   `DEV_DATABASE_URL`. It writes
+   `prisma/migrations/<timestamp>_describe_the_change/migration.sql` and applies
+   it to dev.
+2. **Review and commit the SQL** together with the schema change.
+3. **Back up production first** before any migration that drops or changes
+   columns or tables: create a Neon branch, or note the time so you can use
+   point-in-time restore.
 4. **Deploy to production by hand:**
 
    ```bash
-   DATABASE_URL="$PROD_URL" npm run db:status
-   DATABASE_URL="$PROD_URL" npm run db:deploy
+   npm run db:status-prod
+   npm run db:migrate-prod
    ```
 
-   `db:deploy` runs `prisma migrate deploy`, which applies only the committed
-   migrations that haven't run yet. It isn't part of `build` or `postinstall`.
-   Until after the wedding, production migrations are run by hand.
+   These run `prisma migrate status` and `prisma migrate deploy` against
+   `DATABASE_URL` (production). `migrate deploy` applies only committed
+   migrations that haven't run yet, and never resets anything. It isn't part of
+   `build` or `postinstall`: until after the wedding, production migrations are
+   run by hand.
 
-Never use `prisma db push` again. It changes the database without leaving a
-migration behind, so production and the migration history would drift apart.
+### Guard rails
+
+`prisma db push`, `prisma migrate dev` and `prisma migrate reset` refuse to run
+unless `DATABASE_URL` equals `DEV_DATABASE_URL`. The check is in
+`prisma.config.ts`, so it also covers `npx prisma ...` typed directly. Because
+`DATABASE_URL` in `.env` is production, one slip would otherwise run them there:
+`migrate dev` and `migrate reset` can drop and recreate the whole database, and
+`db push` changes it without leaving a migration behind. Always use
+`npm run db:migrate-dev`, and never use `db push` again.
+
+### Undoing a migration
+
+Prisma migrations only run forward. To undo one, write a new migration that
+reverses it. For a risky change, prepare the down script before deploying:
+
+```bash
+npx prisma migrate diff \
+  --from-schema-datamodel prisma/schema.prisma \
+  --to-schema-datamodel <copy-of-the-old-schema.prisma> \
+  --script > down.sql
+```
+
+A down script can't bring back data that a dropped column or table held. That's
+what the backup in step 3 is for.
 
 ## Learn More
 
