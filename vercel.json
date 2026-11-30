@@ -1,3 +1,0 @@
-{
-  "crons": [{ "path": "/api/cron/refresh-flights", "schedule": "17 14 * * *" }]
-}

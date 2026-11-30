@@ -77,7 +77,7 @@ export async function refreshFlightFromAirline(flightId: string): Promise<Result
   const admin = await getAuthenticatedAdmin()
 
   try {
-    const { changes } = await refreshFlightAndRecord(flightId, { actorType: 'ADMIN', actorName: `${admin.name} (Admin)` })
+    const { changes } = await refreshFlightAndRecord(flightId, `${admin.name} (Admin)`)
     revalidatePath('/admin')
     return { message: changes ? `Changed: ${changes}` : 'No change' }
   } catch (error) {

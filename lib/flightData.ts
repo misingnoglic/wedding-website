@@ -1,7 +1,7 @@
 // Database side of flights: linking guests to Flight rows and storing airline lookups. Server only.
 import { Prisma } from '@prisma/client'
 import { after } from 'next/server'
-import { logAuditEvent, type AuditActorType } from './audit'
+import { logAuditEvent } from './audit'
 import { db } from './db'
 import { lookupFlight, type FlightDirection, type LookupResult } from './flightLookup'
 import {
@@ -113,15 +113,16 @@ export async function refreshFlight(flightId: string, options?: { crossCheck?: b
 }
 
 /**
- * Refreshes a flight with a FlightAware cross-check, and records an audit event when the airline's
- * times or the status changed (e.g. FOUND becoming NOT_FOUND after a renumbering).
+ * For the admin: refreshes a flight with a FlightAware cross-check, and records an audit event when
+ * the airline's times or the status changed (e.g. FOUND becoming NOT_FOUND after a renumbering).
  */
-export async function refreshFlightAndRecord(flightId: string, actor: { actorType: AuditActorType; actorName: string }) {
+export async function refreshFlightAndRecord(flightId: string, actorName: string) {
   const { before, flight } = await refreshFlight(flightId, { crossCheck: true })
   const changes = airlineChanges(before, flight)
   if (changes) {
     await logAuditEvent({
-      ...actor,
+      actorType: 'ADMIN',
+      actorName,
       eventType: 'FLIGHT_UPDATED',
       description: `Airline data for ${flightLabel(flight)} changed: ${changes}.`,
       details: { flightId, apiNote: flight.apiNote },

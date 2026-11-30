@@ -3,7 +3,7 @@
 // Server only: reads OAG_FLIGHT_INFO_PRIMARY_KEY and FLIGHTAWARE_API_KEY.
 
 export const CABO_AIRPORT = 'SJD'
-export const CABO_TZ = 'America/Mazatlan'
+const CABO_TZ = 'America/Mazatlan'
 
 export type FlightDirection = 'ARRIVAL' | 'DEPARTURE'
 export type ApiSource = 'OAG' | 'FLIGHTAWARE'

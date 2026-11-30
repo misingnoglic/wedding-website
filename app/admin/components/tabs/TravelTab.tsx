@@ -10,7 +10,7 @@ import FlightCard, { shortDate } from '../travel/FlightCard'
 interface TravelTabProps {
   guests: FlatGuest[]
   flights: FlightBoard
-  airlineChanges: AuditEventItem[] // From the daily flight check
+  airlineChanges: AuditEventItem[] // From "Refresh from airline data"
   onOpenEditGuest: (guest: FlatGuest) => void
 }
 
