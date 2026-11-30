@@ -22,7 +22,11 @@ export default function FAQ() {
         },
         {
             question: "What is the dress code?",
-            answer: "The dress code is beach formal. The ceremony and reception are taking place outdoors at the hotel (not on the sand). The weather will be 70–80°F during the day and drop to the 60s after sunset.",
+            answer: (
+                <>
+                    The welcome boat party is <strong>Coastal Cocktail</strong>, the ceremony and reception are <strong>Coastal Formal</strong>, and the after party is <strong>Come as You Are, or Switch Into Party Mode</strong>. You can find more details for each on the <a href="/itinerary" className="text-sage hover:underline">Itinerary page</a>.
+                </>
+            ),
         },
         {
             question: "Is the area safe?",
