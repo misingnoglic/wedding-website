@@ -8,6 +8,9 @@
     "start": "next start",
     "lint": "eslint",
     "postinstall": "prisma generate",
+    "db:migrate-dev": "prisma migrate dev",
+    "db:migrate-prod": "PRISMA_TARGET=prod prisma migrate deploy",
+    "db:status-prod": "PRISMA_TARGET=prod prisma migrate status",
     "test": "tsx --test \"lib/**/*.test.ts\" \"app/**/*.test.ts\""
   },
   "dependencies": {

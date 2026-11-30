@@ -20,6 +20,82 @@ You can start editing the page by modifying `app/page.tsx`. The page auto-update
 
 This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
 
+## Database migrations
+
+Schema changes go through Prisma Migrate. Every change is a reviewed SQL file in
+`prisma/migrations/`. The first migration, `0_init`, is a baseline of the schema
+as it stood when we switched. It is marked as already applied in production and
+was never run there.
+
+### Which database
+
+`.env` holds three URLs:
+
+- `DEV_DATABASE_URL`: the dev database (a copy of production).
+- `PROD_DATABASE_URL`: production.
+- `DATABASE_URL`: the database the app is using right now. Set it to the dev
+  or the production value to switch what `npm run dev` talks to. On Vercel it is
+  production.
+
+`prisma.config.ts` picks the database for each Prisma CLI command, and every run
+prints which one (host and database name, never the password), for example
+`Prisma target: DEV_DATABASE_URL → ep-….neon.tech/neondb`:
+
+- `migrate dev`, `migrate reset` and `db push` **always** use
+  `DEV_DATABASE_URL` and refuse to run if it isn't set or if
+  `PRISMA_TARGET=prod`. They can drop and recreate a whole database (or, for
+  `db push`, change it without leaving a migration behind), so they can never
+  reach production, whatever `DATABASE_URL` says. This also covers
+  `npx prisma ...` typed directly.
+- `PRISMA_TARGET=prod` uses `PROD_DATABASE_URL`. It's the only way the CLI
+  selects production explicitly.
+- Everything else (`migrate status`, `migrate deploy`, `studio`, `generate`)
+  uses `DATABASE_URL`.
+
+### Making and shipping a change
+
+1. **Make the migration against dev.** Edit `prisma/schema.prisma`, then:
+
+   ```bash
+   npm run db:migrate-dev -- --name describe_the_change
+   ```
+
+   This writes `prisma/migrations/<timestamp>_describe_the_change/migration.sql`
+   and applies it to dev.
+2. **Review and commit the SQL** together with the schema change.
+3. **Back up production first** before any migration that drops or changes
+   columns or tables: create a Neon branch, or note the time so you can use
+   point-in-time restore.
+4. **Deploy to production by hand:**
+
+   ```bash
+   npm run db:status-prod
+   npm run db:migrate-prod
+   ```
+
+   These run `prisma migrate status` and `prisma migrate deploy` with
+   `PRISMA_TARGET=prod`. `migrate deploy` applies only committed migrations that
+   haven't run yet, and never resets anything. It isn't part of `build` or
+   `postinstall`: until after the wedding, production migrations are run by
+   hand.
+
+Never use `db push` again.
+
+### Undoing a migration
+
+Prisma migrations only run forward. To undo one, write a new migration that
+reverses it. For a risky change, prepare the down script before deploying:
+
+```bash
+npx prisma migrate diff \
+  --from-schema-datamodel prisma/schema.prisma \
+  --to-schema-datamodel <copy-of-the-old-schema.prisma> \
+  --script > down.sql
+```
+
+A down script can't bring back data that a dropped column or table held. That's
+what the backup in step 3 is for.
+
 ## Learn More
 
 To learn more about Next.js, take a look at the following resources:
