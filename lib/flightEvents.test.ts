@@ -83,6 +83,15 @@ test('no times: the flight number only, and a renumbering hint when the airline 
   assert.equal(flightEvents([{ ...missing, apiStatus: 'PENDING' }], ['amy'])[0].flight?.notFound, null)
 })
 
+test('a flight with no known time sorts first in its day and lasts until the day is over', () => {
+  const unknown = { apiStatus: 'NOT_FOUND', apiDepartDate: null, apiDepartTime: null, apiArriveDate: null, apiArriveTime: null }
+  const [land] = flightEvents([flight(unknown)], ['amy'])
+  assert.deepEqual([land.startTime, land.endTime], ['00:00', '23:59'])
+  const [leave] = flightEvents([flight({ ...unknown, direction: 'DEPARTURE', date: '2026-12-14' })], ['amy'])
+  assert.deepEqual([leave.date, leave.startTime, leave.endTime], ['2026-12-14', '00:00', '23:59'])
+  assert.equal(flightEvents([flight()], ['amy'])[1].endTime, null)
+})
+
 test('status: admin, the family’s own report (matching or not), or other guests’ times to confirm', () => {
   const status = (f: ViewerFlight) => flightEvents([f], ['amy', 'ben'])[0].flight?.status
   assert.equal(status(flight({ adminArriveTime: '12:40' })), 'ADMIN')

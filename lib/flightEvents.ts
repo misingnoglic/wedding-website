@@ -102,7 +102,8 @@ export function flightEvents(flights: ViewerFlight[], familyGuestIds: string[]):
       locationUrl: null,
       dressCode: null,
       startTime: time ?? '00:00',
-      endTime: null,
+      // Without a time it lasts the whole day, so it isn't shown as past until the day is over
+      endTime: time ? null : '23:59',
       realStartTime: null,
       guestIds: flight.guestIds,
       date,
