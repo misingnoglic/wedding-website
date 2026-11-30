@@ -1,91 +1,133 @@
+import Link from 'next/link'
 import { getOptionalAuthenticatedFamily } from '@/lib/auth'
+import { db } from '@/lib/db'
+import {
+    buildAdminItinerary,
+    buildItinerary,
+    byFirstGuestLastName,
+    declinedEverything,
+    itineraryPeople,
+    parseCaboNow,
+    PREVIEW_DECLINED,
+    PREVIEW_LOGGED_OUT,
+    Viewer,
+} from '@/lib/itinerary'
+import { loadItinerary } from '@/lib/itineraryData'
+import LoginForm from '../rsvp/LoginForm'
+import ItineraryTimeline from './ItineraryTimeline'
+import ViewAsPicker from './ViewAsPicker'
 
-export default async function Itinerary() {
-    const family = await getOptionalAuthenticatedFamily();
-    
+export const dynamic = 'force-dynamic'
+
+export default async function Itinerary({ searchParams }: { searchParams: Promise<{ as?: string; now?: string }> }) {
+    const { as, now } = await searchParams
+    // ?now=2026-12-12T15:50 (Cabo time) previews the live marker
+    const nowOverride = parseCaboNow(now)
+    const family = await getOptionalAuthenticatedFamily()
+    const { entries, groups, groupMembers } = await loadItinerary()
+
+    const isAdmin = family?.isAdmin ?? false
+    const previewing = isAdmin && !!as
+
+    // Who the page is for: a family, a logged-out visitor (null), or admins seeing everything
+    let viewer: Viewer | null = null
+    let previewName = ''
+    if (previewing && as === PREVIEW_LOGGED_OUT) {
+        previewName = 'a logged-out visitor'
+    } else if (previewing && as === PREVIEW_DECLINED) {
+        previewName = 'a guest who declined everything'
+        viewer = {
+            guests: [{ id: 'declined', name: 'Guest', isAttendingWelcome: false, isAttendingRehearsalDinner: false, isAttendingWedding: false }],
+            isRehearsalDinnerInvited: false,
+            persianTime: false,
+        }
+    } else if (previewing) {
+        const viewed = await db.family.findUnique({
+            where: { id: as },
+            include: { guests: { orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] } },
+        })
+        if (viewed) {
+            previewName = viewed.name
+            viewer = { guests: viewed.guests, isRehearsalDinnerInvited: viewed.isRehearsalDinnerInvited, persianTime: viewed.persianTime }
+        }
+    } else if (family && !isAdmin) {
+        viewer = { guests: family.guests, isRehearsalDinnerInvited: family.isRehearsalDinnerInvited, persianTime: family.persianTime }
+    }
+
+    // Families to preview, minus those where everyone declined, by the first guest's last name
+    const families = isAdmin
+        ? (
+              await db.family.findMany({
+                  select: {
+                      id: true,
+                      name: true,
+                      isRehearsalDinnerInvited: true,
+                      guests: {
+                          select: { name: true, isAttendingWelcome: true, isAttendingRehearsalDinner: true, isAttendingWedding: true },
+                          orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+                      },
+                  },
+              })
+          )
+              .filter((f) => !f.guests.every((g) => declinedEverything({ id: '', ...g }, f.isRehearsalDinnerInvited)))
+              .sort(byFirstGuestLastName)
+              .map((f) => ({ id: f.id, name: f.name }))
+        : []
+
+    let content
+    if (isAdmin && !previewing) {
+        const guestNames = new Map(
+            (await db.guest.findMany({ select: { id: true, name: true } })).map((g) => [g.id, g.name]),
+        )
+        const groupNames = new Map(groups.map((g) => [g.id, g.name]))
+        content = <ItineraryTimeline events={buildAdminItinerary(entries, groupNames, guestNames)} people={[]} nowOverride={nowOverride} />
+    } else if (viewer && itineraryPeople(entries, viewer, groupMembers).length) {
+        content = (
+            <ItineraryTimeline
+                events={buildItinerary(entries, viewer, groupMembers)}
+                people={itineraryPeople(entries, viewer, groupMembers).map((g) => ({
+                    id: g.id,
+                    name: g.name.split(' ')[0] || g.name,
+                }))}
+                nowOverride={nowOverride}
+            />
+        )
+    } else {
+        // Logged out, or nothing on their schedule (everyone declined): the public schedule
+        content = <ItineraryTimeline events={buildItinerary(entries, null, groupMembers)} people={[]} nowOverride={nowOverride} />
+    }
+    const showLogin = !family || as === PREVIEW_LOGGED_OUT
+
     return (
         <div className="w-full max-w-4xl px-4 py-8 md:py-12 animate-fade-in text-center flex flex-col items-center">
-            <h1 className="text-5xl md:text-7xl font-script mb-16">Itinerary</h1>
+            <h1 className="text-5xl md:text-7xl font-script mb-10">Itinerary</h1>
 
-            <div className="w-full max-w-2xl text-left relative before:absolute before:inset-0 before:ml-5 before:-translate-x-px md:before:mx-auto md:before:translate-x-0 before:h-full before:w-0.5 before:bg-gradient-to-b before:from-transparent before:via-zinc-300 before:to-transparent">
-
-                {/* Rehearsal Dinner (Conditional) */}
-                {family?.isRehearsalDinnerInvited && (
-                    <div className="relative flex items-center justify-between md:justify-normal md:odd:flex-row-reverse group mb-12">
-                        <div className="flex items-center justify-center w-10 h-10 rounded-full border-4 border-white bg-sage shrink-0 md:order-1 md:group-odd:-translate-x-1/2 md:group-even:translate-x-1/2 shadow-sm z-10 ml-0 md:ml-auto md:mr-auto"></div>
-                        <div className="w-[calc(100%-4rem)] md:w-[calc(50%-3rem)] bg-zinc-50 p-6 rounded-sm border border-zinc-100 transition-transform duration-300 hover:-translate-y-1">
-                            <div className="flex flex-col mb-2">
-                                <span className="text-sage font-sans tracking-wide uppercase text-sm mb-1">12/10/26 • 6:00 PM – 9:00 PM</span>
-                                <h3 className="text-xl font-sans">Rehearsal Dinner</h3>
-                            </div>
-                            <p className="text-zinc-600 font-karla mb-3">
-                                Please join us for a rehearsal dinner.
-                            </p>
-                            <a href="https://www.funkygeisha.com.mx/en/asian-thai-cabo-restaurant" target="_blank" rel="noreferrer" className="inline-block text-sm font-sans tracking-wide uppercase text-black hover:text-sage underline underline-offset-4 transition-colors">
-                                Funky Geisha Cabo
-                            </a>
-                        </div>
-                    </div>
-                )}
-
-                {/* Event 1 */}
-                <div className="relative flex items-center justify-between md:justify-normal md:odd:flex-row-reverse group mb-12">
-                    <div className="flex items-center justify-center w-10 h-10 rounded-full border-4 border-white bg-sage shrink-0 md:order-1 md:group-odd:-translate-x-1/2 md:group-even:translate-x-1/2 shadow-sm z-10 ml-0 md:ml-auto md:mr-auto"></div>
-                    <div className="w-[calc(100%-4rem)] md:w-[calc(50%-3rem)] bg-zinc-50 p-6 rounded-sm border border-zinc-100 transition-transform duration-300 hover:-translate-y-1">
-                        <div className="flex flex-col mb-2">
-                            <span className="text-sage font-sans tracking-wide uppercase text-sm mb-1">12/11/26 • 4:00 PM – 7:00 PM</span>
-                            <h3 className="text-xl font-sans">Yacht Party</h3>
-                        </div>
-                        <p className="text-zinc-600 font-karla">
-                            We are so grateful to everyone traveling all this way to celebrate with us. Please join us for a welcome yacht party at the Cabo Marina from 4:00 PM to 7:00 PM. Further details will be shared soon.
-                        </p>
-                    </div>
+            {isAdmin && (
+                <div className="w-full max-w-2xl mb-10 p-4 rounded-sm border border-zinc-200 bg-zinc-50 text-left font-karla text-sm text-zinc-600 flex flex-col sm:flex-row sm:items-center gap-3 justify-between">
+                    <span>
+                        {previewing ? (
+                            <>Previewing the itinerary for <strong className="text-black">{previewName || 'an unknown family'}</strong>.</>
+                        ) : (
+                            <>Admin view: every entry, with who sees it.</>
+                        )}{' '}
+                        <Link href="/admin/itinerary" className="underline underline-offset-4 hover:text-sage">
+                            Edit itinerary
+                        </Link>
+                    </span>
+                    <ViewAsPicker families={families} current={as || ''} />
                 </div>
+            )}
 
-                {/* Event 2 - Ceremony & Cocktail Hour */}
-                <div className="relative flex items-center justify-between md:justify-normal md:odd:flex-row-reverse group mb-12">
-                    <div className="flex items-center justify-center w-10 h-10 rounded-full border-4 border-white bg-sage shrink-0 md:order-1 md:group-odd:-translate-x-1/2 md:group-even:translate-x-1/2 shadow-sm z-10 ml-0 md:ml-auto md:mr-auto"></div>
-                    <div className="w-[calc(100%-4rem)] md:w-[calc(50%-3rem)] bg-zinc-50 p-6 rounded-sm border border-zinc-100 transition-transform duration-300 hover:-translate-y-1">
-                        <div className="flex flex-col mb-2">
-                            <span className="text-sage font-sans tracking-wide uppercase text-sm mb-1">12/12/26 • 4:00 PM – 6:00 PM</span>
-                            <h3 className="text-xl font-sans">Ceremony & Cocktail Hour</h3>
-                        </div>
-                        <div className="text-zinc-600 font-karla space-y-1">
-                            <p><span className="font-medium text-zinc-800">Wedding Ceremony:</span> 4:00 PM – 5:00 PM</p>
-                            <p><span className="font-medium text-zinc-800">Cocktail Hour:</span> 5:00 PM – 6:00 PM</p>
-                        </div>
-                    </div>
+            {showLogin && (
+                <div className="w-full max-w-2xl mb-12">
+                    <p className="font-karla text-zinc-600 mb-6">
+                        Log in to see personalized details, like exact times and where to meet.
+                    </p>
+                    <LoginForm redirectUrl="/itinerary" title="Your Itinerary" subtitle="Enter your password to see your schedule." />
                 </div>
+            )}
 
-                {/* Event 3 - Reception */}
-                <div className="relative flex items-center justify-between md:justify-normal md:odd:flex-row-reverse group mb-12">
-                    <div className="flex items-center justify-center w-10 h-10 rounded-full border-4 border-white bg-sage shrink-0 md:order-1 md:group-odd:-translate-x-1/2 md:group-even:translate-x-1/2 shadow-sm z-10 ml-0 md:ml-auto md:mr-auto"></div>
-                    <div className="w-[calc(100%-4rem)] md:w-[calc(50%-3rem)] bg-zinc-50 p-6 rounded-sm border border-zinc-100 transition-transform duration-300 hover:-translate-y-1">
-                        <div className="flex flex-col mb-2">
-                            <span className="text-sage font-sans tracking-wide uppercase text-sm mb-1">12/12/26 • 6:00 PM – 11:00 PM</span>
-                            <h3 className="text-xl font-sans">Reception</h3>
-                        </div>
-                        <p className="text-zinc-600 font-karla">
-                            Dinner, toasts, and dancing.
-                        </p>
-                    </div>
-                </div>
-
-                {/* Event 4 - After Party */}
-                <div className="relative flex items-center justify-between md:justify-normal md:odd:flex-row-reverse group">
-                    <div className="flex items-center justify-center w-10 h-10 rounded-full border-4 border-white bg-sage shrink-0 md:order-1 md:group-odd:-translate-x-1/2 md:group-even:translate-x-1/2 shadow-sm z-10 ml-0 md:ml-auto md:mr-auto"></div>
-                    <div className="w-[calc(100%-4rem)] md:w-[calc(50%-3rem)] bg-zinc-50 p-6 rounded-sm border border-zinc-100 transition-transform duration-300 hover:-translate-y-1">
-                        <div className="flex flex-col mb-2">
-                            <span className="text-sage font-sans tracking-wide uppercase text-sm mb-1">12/12/26 • 11:00 PM – 1:00 AM</span>
-                            <h3 className="text-xl font-sans">After Party</h3>
-                        </div>
-                        <p className="text-zinc-600 font-karla">
-                            Late-night celebration and music to continue the festivities.
-                        </p>
-                    </div>
-                </div>
-
-            </div>
+            {content}
         </div>
-    );
+    )
 }
