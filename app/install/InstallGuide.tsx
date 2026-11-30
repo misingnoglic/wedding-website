@@ -193,22 +193,6 @@ export default function InstallGuide({ isLoggedIn }: { isLoggedIn: boolean }) {
 
   return (
     <div className="space-y-8">
-      {/* Why install strip */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-        <WhyCard
-          title="One-tap access"
-          body="Open the itinerary and updates straight from your home screen."
-        />
-        <WhyCard
-          title="Full screen"
-          body="Feels like a real app with no address bar in the way."
-        />
-        <WhyCard
-          title="Notifications"
-          body="On iPhone, alerts only work when opened from the installed app."
-        />
-      </div>
-
       {/* In-app browser blocker */}
       {isInApp && !showOtherDevices && (
         <div className="bg-white/90 backdrop-blur-md rounded-2xl p-6 md:p-8 border border-amber-200 shadow-sm space-y-5">
@@ -277,7 +261,12 @@ export default function InstallGuide({ isLoggedIn }: { isLoggedIn: boolean }) {
             </div>
           )}
 
-          {selectedTab === 'ios' && <IOSGuide isNonSafari={Boolean(device?.isIOSNonSafari && !showOtherDevices)} />}
+          {selectedTab === 'ios' && (
+            <IOSGuide
+              isNonSafari={Boolean(device?.isIOSNonSafari && !showOtherDevices)}
+              iosMajorVersion={device?.iosMajorVersion ?? null}
+            />
+          )}
 
           {selectedTab === 'android' && (
             <AndroidGuide
@@ -319,47 +308,95 @@ export default function InstallGuide({ isLoggedIn }: { isLoggedIn: boolean }) {
   )
 }
 
-function WhyCard({ title, body }: { title: string; body: string }) {
-  return (
-    <div className="bg-white/80 rounded-xl p-4 border border-zinc-200/80">
-      <h3 className="font-sans text-sm uppercase tracking-wider text-black mb-1">{title}</h3>
-      <p className="font-karla text-sm text-zinc-600 leading-snug">{body}</p>
-    </div>
-  )
-}
+function IOSGuide({
+  isNonSafari,
+  iosMajorVersion,
+}: {
+  isNonSafari: boolean
+  iosMajorVersion: number | null
+}) {
+  const detectedStyle: 'ios26' | 'legacy' =
+    iosMajorVersion !== null && iosMajorVersion < 26 ? 'legacy' : 'ios26'
+  const [manualStyle, setManualStyle] = useState<'ios26' | 'legacy' | null>(null)
+  const style = manualStyle ?? detectedStyle
 
-function IOSGuide({ isNonSafari }: { isNonSafari: boolean }) {
   return (
     <div className="space-y-6">
-      <div>
-        <h2 className="text-2xl font-sans text-black">iPhone &amp; iPad</h2>
-        <p className="text-sm text-zinc-500 font-karla mt-1">
-          {isNonSafari
-            ? 'Works best in Safari (in Chrome on iPhone, the Share button is in the top-right address bar).'
-            : 'Takes about 10 seconds in Safari.'}
-        </p>
+      <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
+        <div>
+          <h2 className="text-2xl font-sans text-black">iPhone &amp; iPad</h2>
+          <p className="text-sm text-zinc-500 font-karla mt-1">
+            {isNonSafari
+              ? 'Works best in Safari (in Chrome on iPhone, tap the Share icon in the top-right address bar).'
+              : 'Takes about 10 seconds in Safari.'}
+          </p>
+        </div>
+
+        <div className="inline-flex self-start rounded-full bg-zinc-100 p-0.5 text-xs font-karla">
+          <button
+            type="button"
+            onClick={() => setManualStyle('ios26')}
+            className={`px-3 py-1 rounded-full transition-colors cursor-pointer ${
+              style === 'ios26' ? 'bg-white text-black shadow-xs font-medium' : 'text-zinc-500 hover:text-black'
+            }`}
+          >
+            iOS 26
+          </button>
+          <button
+            type="button"
+            onClick={() => setManualStyle('legacy')}
+            className={`px-3 py-1 rounded-full transition-colors cursor-pointer ${
+              style === 'legacy' ? 'bg-white text-black shadow-xs font-medium' : 'text-zinc-500 hover:text-black'
+            }`}
+          >
+            iOS 18 &amp; earlier
+          </button>
+        </div>
       </div>
 
-      <ol className="space-y-5">
-        <StepRow
-          number={1}
-          title="Tap the Share button"
-          description="Tap the square-with-arrow Share icon at the bottom of Safari (or top-right on iPad and Chrome)."
-          illustration={<IOSShareIllustration />}
-        />
-        <StepRow
-          number={2}
-          title="Tap Add to Home Screen"
-          description="Scroll down in the share sheet, tap Add to Home Screen, then tap Add in the top right."
-          illustration={<IOSAddToHomeIllustration />}
-        />
-        <StepRow
-          number={3}
-          title="Open from the new icon"
-          description="Find the Arya & Christa icon on your home screen and open the site from there."
-          illustration={<IOSHomeIconIllustration />}
-        />
-      </ol>
+      {style === 'ios26' ? (
+        <ol className="space-y-5">
+          <StepRow
+            number={1}
+            title="Tap the three lines (≡), then Share"
+            description="Tap the three lines on the left side of the bottom address bar, then tap Share."
+            illustration={<IOS26ShareIllustration />}
+          />
+          <StepRow
+            number={2}
+            title="Tap Add to Home Screen"
+            description="Tap View More (⌄) if you don’t see it right away, then scroll down and tap Add to Home Screen."
+            illustration={<IOSAddToHomeIllustration />}
+          />
+          <StepRow
+            number={3}
+            title="Tap Add"
+            description="Leave Open as Web App turned on, tap Add in the top right, then open A & C Wedding from your home screen."
+            illustration={<IOSHomeIconIllustration />}
+          />
+        </ol>
+      ) : (
+        <ol className="space-y-5">
+          <StepRow
+            number={1}
+            title="Tap the Share button"
+            description="Tap the square-with-arrow Share icon at the bottom of Safari (or top-right on iPad)."
+            illustration={<IOSLegacyShareIllustration />}
+          />
+          <StepRow
+            number={2}
+            title="Tap Add to Home Screen"
+            description="Scroll down in the share sheet and tap Add to Home Screen."
+            illustration={<IOSAddToHomeIllustration />}
+          />
+          <StepRow
+            number={3}
+            title="Tap Add"
+            description="Tap Add in the top right, then open A & C Wedding from your home screen."
+            illustration={<IOSHomeIconIllustration />}
+          />
+        </ol>
+      )}
     </div>
   )
 }
@@ -379,12 +416,12 @@ function AndroidGuide({
         <h2 className="text-2xl font-sans text-black">Android</h2>
         <p className="text-sm text-zinc-500 font-karla mt-1">
           {canPrompt
-            ? 'Tap the button below to install right away.'
+            ? 'Tap below to install the app on your phone.'
             : 'Use Chrome’s menu in the top-right corner.'}
         </p>
       </div>
 
-      {canPrompt && (
+      {canPrompt ? (
         <button
           type="button"
           onClick={onInstall}
@@ -393,25 +430,25 @@ function AndroidGuide({
         >
           {installing ? 'Opening install dialog...' : 'Install App'}
         </button>
+      ) : (
+        <ol className="space-y-4">
+          <StepRow
+            number={1}
+            title="Open Chrome’s menu (⋮)"
+            description="Tap the three dots in the top-right corner of Chrome."
+          />
+          <StepRow
+            number={2}
+            title="Tap Install app"
+            description="Select Install app (or Add to Home screen), then tap Install to confirm."
+          />
+          <StepRow
+            number={3}
+            title="Open from your home screen"
+            description="The A & C Wedding icon will appear on your home screen and in your app drawer."
+          />
+        </ol>
       )}
-
-      <ol className="space-y-4">
-        <StepRow
-          number={1}
-          title="Open Chrome’s menu (⋮)"
-          description="Tap the three dots in the top-right corner of Chrome."
-        />
-        <StepRow
-          number={2}
-          title="Tap Install app"
-          description="Select Install app (or Add to Home screen), then tap Install to confirm."
-        />
-        <StepRow
-          number={3}
-          title="Open from your home screen"
-          description="The Arya & Christa icon will appear on your home screen and in your app drawer."
-        />
-      </ol>
     </div>
   )
 }
@@ -430,11 +467,13 @@ function DesktopChromiumGuide({
       <div>
         <h2 className="text-2xl font-sans text-black">Chrome &amp; Edge (Computer)</h2>
         <p className="text-sm text-zinc-500 font-karla mt-1">
-          Install the site as its own window on Mac or Windows.
+          {canPrompt
+            ? 'Click below to install the site as its own app window.'
+            : 'Install the site as its own window on Mac or Windows.'}
         </p>
       </div>
 
-      {canPrompt && (
+      {canPrompt ? (
         <button
           type="button"
           onClick={onInstall}
@@ -443,20 +482,20 @@ function DesktopChromiumGuide({
         >
           {installing ? 'Opening install dialog...' : 'Install App'}
         </button>
+      ) : (
+        <ol className="space-y-4">
+          <StepRow
+            number={1}
+            title="Click the install icon in the address bar"
+            description="Look on the right side of the URL bar for the small monitor-with-arrow icon (or open the browser menu → Cast, save, and share → Install page as app)."
+          />
+          <StepRow
+            number={2}
+            title="Click Install"
+            description="The site opens in its own app window and can be pinned to your Dock or taskbar."
+          />
+        </ol>
       )}
-
-      <ol className="space-y-4">
-        <StepRow
-          number={1}
-          title="Click the install icon in the address bar"
-          description="Look on the right side of the URL bar for the small monitor-with-arrow icon (or open the browser menu → Cast, save, and share → Install page as app)."
-        />
-        <StepRow
-          number={2}
-          title="Click Install"
-          description="The site opens in its own app window and can be pinned to your Dock or taskbar."
-        />
-      </ol>
     </div>
   )
 }
@@ -514,10 +553,32 @@ function StepRow({
   )
 }
 
-function IOSShareIllustration() {
+function IOS26ShareIllustration() {
   return (
     <div
-      className="w-40 h-16 rounded-xl bg-zinc-50 border border-zinc-200 flex items-center justify-around px-3"
+      className="w-44 h-16 rounded-xl bg-zinc-50 border border-zinc-200 flex items-center justify-center gap-2 px-3"
+      aria-hidden="true"
+    >
+      <span className="w-8 h-8 rounded-lg bg-sage/20 border-2 border-sage flex items-center justify-center text-black">
+        <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.2}>
+          <path strokeLinecap="round" strokeLinejoin="round" d="M4 7h16M4 12h16M4 17h16" />
+        </svg>
+      </span>
+      <span className="text-zinc-400 text-xs">→</span>
+      <span className="h-8 px-2.5 rounded-lg bg-white border border-zinc-200 flex items-center gap-1.5 text-xs font-karla font-medium text-black">
+        <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+          <path strokeLinecap="round" strokeLinejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
+        </svg>
+        Share
+      </span>
+    </div>
+  )
+}
+
+function IOSLegacyShareIllustration() {
+  return (
+    <div
+      className="w-44 h-16 rounded-xl bg-zinc-50 border border-zinc-200 flex items-center justify-around px-3"
       aria-hidden="true"
     >
       <span className="text-zinc-300 text-lg">‹</span>
@@ -535,7 +596,7 @@ function IOSShareIllustration() {
 function IOSAddToHomeIllustration() {
   return (
     <div
-      className="w-40 h-16 rounded-xl bg-zinc-50 border border-zinc-200 flex items-center justify-between px-3"
+      className="w-44 h-16 rounded-xl bg-zinc-50 border border-zinc-200 flex items-center justify-between px-3"
       aria-hidden="true"
     >
       <span className="font-karla text-xs font-medium text-black leading-tight">
@@ -555,14 +616,14 @@ function IOSAddToHomeIllustration() {
 function IOSHomeIconIllustration() {
   return (
     <div
-      className="w-40 h-16 rounded-xl bg-zinc-50 border border-zinc-200 flex items-center justify-center gap-2.5 px-3"
+      className="w-44 h-16 rounded-xl bg-zinc-50 border border-zinc-200 flex items-center justify-center gap-2.5 px-3"
       aria-hidden="true"
     >
       <div className="w-10 h-10 rounded-xl bg-white border border-zinc-200 shadow-sm flex items-center justify-center font-script text-xl text-black">
         A&amp;C
       </div>
       <div className="text-left">
-        <div className="font-karla text-xs font-semibold text-black">Arya &amp; Christa</div>
+        <div className="font-karla text-xs font-semibold text-black">A &amp; C Wedding</div>
         <div className="font-karla text-[11px] text-zinc-400">Home Screen</div>
       </div>
     </div>

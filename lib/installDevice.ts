@@ -16,6 +16,7 @@ export interface DetectedDevice {
   isMac: boolean
   isSafari: boolean
   isIOSNonSafari: boolean
+  iosMajorVersion: number | null
 }
 
 const IN_APP_PATTERNS: Array<{ pattern: RegExp; name: string }> = [
@@ -46,6 +47,19 @@ export function detectInstallDevice(userAgent: string, maxTouchPoints = 0): Dete
     /Safari/i.test(ua) &&
     !/Chrome|Chromium|CriOS|Edg|EdgiOS|FxiOS|Firefox|OPR|OPiOS/i.test(ua)
 
+  // Starting in iOS 26, Safari froze `CPU iPhone OS 18_x` and reports the real version in `Version/26.x`.
+  // Third-party iOS browsers still report the real OS version in `iPhone OS` / `CPU OS`.
+  let iosMajorVersion: number | null = null
+  if (isIOS) {
+    const safariVersionMatch = isSafari ? ua.match(/Version\/(\d+)/i) : null
+    const osVersionMatch = ua.match(/(?:iPhone OS|CPU OS)\s+(\d+)/i)
+    const raw = safariVersionMatch?.[1] ?? osVersionMatch?.[1] ?? null
+    if (raw) {
+      const parsed = Number.parseInt(raw, 10)
+      if (!Number.isNaN(parsed)) iosMajorVersion = parsed
+    }
+  }
+
   for (const { pattern, name } of IN_APP_PATTERNS) {
     if (pattern.test(ua)) {
       return {
@@ -56,6 +70,7 @@ export function detectInstallDevice(userAgent: string, maxTouchPoints = 0): Dete
         isMac,
         isSafari: false,
         isIOSNonSafari: false,
+        iosMajorVersion,
       }
     }
   }
@@ -74,6 +89,7 @@ export function detectInstallDevice(userAgent: string, maxTouchPoints = 0): Dete
       isMac,
       isSafari: false,
       isIOSNonSafari: false,
+      iosMajorVersion,
     }
   }
 
@@ -86,6 +102,7 @@ export function detectInstallDevice(userAgent: string, maxTouchPoints = 0): Dete
       isMac: false,
       isSafari,
       isIOSNonSafari,
+      iosMajorVersion,
     }
   }
 
@@ -98,6 +115,7 @@ export function detectInstallDevice(userAgent: string, maxTouchPoints = 0): Dete
       isMac: false,
       isSafari: false,
       isIOSNonSafari: false,
+      iosMajorVersion: null,
     }
   }
 
@@ -110,6 +128,7 @@ export function detectInstallDevice(userAgent: string, maxTouchPoints = 0): Dete
       isMac: true,
       isSafari: true,
       isIOSNonSafari: false,
+      iosMajorVersion: null,
     }
   }
 
@@ -122,6 +141,7 @@ export function detectInstallDevice(userAgent: string, maxTouchPoints = 0): Dete
       isMac,
       isSafari: false,
       isIOSNonSafari: false,
+      iosMajorVersion: null,
     }
   }
 
@@ -133,6 +153,7 @@ export function detectInstallDevice(userAgent: string, maxTouchPoints = 0): Dete
     isMac,
     isSafari,
     isIOSNonSafari: false,
+    iosMajorVersion: null,
   }
 }
 

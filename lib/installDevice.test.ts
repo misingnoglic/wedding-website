@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { detectInstallDevice, defaultGuideTabFor } from './installDevice'
 
 describe('detectInstallDevice', () => {
-  it('detects iPhone Safari', () => {
+  it('detects iPhone Safari on iOS 18', () => {
     const ua =
       'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1'
     const res = detectInstallDevice(ua, 5)
@@ -11,7 +11,18 @@ describe('detectInstallDevice', () => {
     assert.equal(res.isIOS, true)
     assert.equal(res.isSafari, true)
     assert.equal(res.isIOSNonSafari, false)
+    assert.equal(res.iosMajorVersion, 18)
     assert.equal(defaultGuideTabFor(res), 'ios')
+  })
+
+  it('detects iPhone Safari on iOS 26 even with frozen iPhone OS 18 token', () => {
+    const ua =
+      'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1'
+    const res = detectInstallDevice(ua, 5)
+    assert.equal(res.platform, 'ios')
+    assert.equal(res.isIOS, true)
+    assert.equal(res.isSafari, true)
+    assert.equal(res.iosMajorVersion, 26)
   })
 
   it('detects iPhone Chrome as ios with isIOSNonSafari=true', () => {
