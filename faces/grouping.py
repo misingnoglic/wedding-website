@@ -166,6 +166,8 @@ class GroupState:
 class GroupingParams:
     grouping_cutoff: float = 0.54  # to L2-normalized centroid (tighter than pairwise average)
     complete_link_guard: float = 0.68  # prevents chaining across distinct people
+    merge_centroid_cutoff: float = 0.48  # post-pass merge for split unnamed groups
+    merge_pairwise_cutoff: float = 0.56  # mean pairwise guard during post-pass merge
     unsure_join_cutoff: float = 0.46
     auto_tag_cutoff: float = 0.52
     ask_band_top: float = 0.58
@@ -347,5 +349,95 @@ def regroup_all_faces(
 
     for face in unlocked:
         assign_face_to_group(face, groups, params=params, new_group_id_fn=next_id)
+
+    # Post-pass agglomerative merge: collapse split groups of the same person
+    # (e.g. outdoor vs flash lighting) while strictly respecting cannot-link
+    # (same-photo), FaceDecline, named-guest separation, and mean pairwise distance.
+    face_by_id = {f.face_id: f for f in unlocked}
+
+    def can_merge(a: GroupState, b: GroupState) -> bool:
+        if a.kind != "person" or b.kind != "person":
+            return False
+        if not a.embeddings or not b.embeddings:
+            return False
+        # Never merge two different named guests
+        if a.guest_id and b.guest_id and a.guest_id != b.guest_id:
+            return False
+        # Hard same-photo cannot-link rule
+        if a.media_ids & b.media_ids:
+            return False
+        # Respect explicit declines against a named group
+        if a.guest_id and any(
+            a.guest_id in face_by_id[fid].declined_guest_ids
+            for fid in b.face_ids
+            if fid in face_by_id
+        ):
+            return False
+        if b.guest_id and any(
+            b.guest_id in face_by_id[fid].declined_guest_ids
+            for fid in a.face_ids
+            if fid in face_by_id
+        ):
+            return False
+        return True
+
+    def mean_pairwise_dist(a: GroupState, b: GroupState) -> float:
+        mat_a = np.stack(a.embeddings, axis=0)
+        mat_b = np.stack(b.embeddings, axis=0)
+        sims = mat_a @ mat_b.T
+        return float(1.0 - float(sims.mean()))
+
+    while True:
+        gids = [gid for gid, g in groups.items() if g.kind == "person" and g.embeddings]
+        centroids = {gid: groups[gid].centroid() for gid in gids}
+        best_pair: tuple[str, str] | None = None
+        best_cdist = params.merge_centroid_cutoff
+
+        for i in range(len(gids)):
+            ga_id = gids[i]
+            ga = groups[ga_id]
+            ca = centroids[ga_id]
+            if ca is None:
+                continue
+            for j in range(i + 1, len(gids)):
+                gb_id = gids[j]
+                gb = groups[gb_id]
+                cb = centroids[gb_id]
+                if cb is None:
+                    continue
+                cdist = cosine_distance(ca, cb)
+                if cdist >= best_cdist:
+                    continue
+                if not can_merge(ga, gb):
+                    continue
+                if mean_pairwise_dist(ga, gb) >= params.merge_pairwise_cutoff:
+                    continue
+                best_cdist = cdist
+                best_pair = (ga_id, gb_id)
+
+        if best_pair is None:
+            break
+
+        ga_id, gb_id = best_pair
+        ga, gb = groups[ga_id], groups[gb_id]
+        # Keep the named group (or larger group) as the survivor
+        if (gb.guest_id and not ga.guest_id) or (
+            bool(ga.guest_id) == bool(gb.guest_id) and len(gb.face_ids) > len(ga.face_ids)
+        ):
+            keep_id, drop_id = gb_id, ga_id
+        else:
+            keep_id, drop_id = ga_id, gb_id
+
+        keep, drop = groups[keep_id], groups[drop_id]
+        keep.face_ids.extend(drop.face_ids)
+        keep.media_ids.update(drop.media_ids)
+        keep.embeddings.extend(drop.embeddings)
+        keep.weights.extend(drop.weights)
+        keep.confirmed_media_ids.update(drop.confirmed_media_ids)
+        keep.confirmed_embeddings.extend(drop.confirmed_embeddings)
+        for fid in drop.face_ids:
+            if fid in face_by_id:
+                face_by_id[fid].group_id = keep_id
+        del groups[drop_id]
 
     return groups
