@@ -19,6 +19,7 @@ function isVideoFile(file: File): boolean {
 async function uploadVideoToR2Multipart(file: File): Promise<{
   mediaId: string
   r2Key: string
+  uploadTicket: string
   muxAssetId: string | null
   muxPlaybackId: string | null
 }> {
