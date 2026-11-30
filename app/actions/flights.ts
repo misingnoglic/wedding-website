@@ -15,7 +15,7 @@ export interface AdminTimesInput {
   departTime: string
   arriveTime: string
   arriveDate: string
-  airport: string // The non-Cabo end, when the flight has no route yet
+  airport: string // The non-Cabo end, when the route didn't come from the airline data
 }
 
 async function log(adminName: string, description: string) {
@@ -38,7 +38,8 @@ export async function saveFlightAdminTimes(flightId: string, input: AdminTimesIn
 
   const flight = await db.flight.findUnique({ where: { id: flightId } })
   if (!flight) return { error: 'That flight no longer exists.' }
-  const route = !airport
+  const currentAirport = flight.direction === 'ARRIVAL' ? flight.origin : flight.destination
+  const route = !airport || airport === currentAirport
     ? null
     : flight.direction === 'ARRIVAL'
       ? { origin: airport, destination: CABO_AIRPORT }

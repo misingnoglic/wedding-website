@@ -35,12 +35,13 @@ function badgeClass(flight: FlightOnBoard) {
 }
 
 export default function FlightCard({ flight, guestsById, onOpenEditGuest, showDay, children }: FlightCardProps) {
+  const arrival = flight.direction === 'ARRIVAL'
   const [editing, setEditing] = useState(false)
   const [form, setForm] = useState<AdminTimesInput>({
     departTime: flight.adminDepartTime ?? '',
     arriveTime: flight.adminArriveTime ?? '',
     arriveDate: flight.adminArriveDate ?? '',
-    airport: '',
+    airport: (arrival ? flight.origin : flight.destination) ?? '',
   })
   const [pending, startTransition] = useTransition()
   const [running, setRunning] = useState<'save' | 'clear' | 'refresh'>()
@@ -54,7 +55,6 @@ export default function FlightCard({ flight, guestsById, onOpenEditGuest, showDa
     })
   }
 
-  const arrival = flight.direction === 'ARRIVAL'
   const { times } = flight
   const day = caboTime(flight).date
   const from = flight.origin ?? (arrival ? null : CABO_AIRPORT)
@@ -64,7 +64,7 @@ export default function FlightCard({ flight, guestsById, onOpenEditGuest, showDa
   const at = (time: string | null, airport: string | null, date: string | null) =>
     `${time ? formatTime(time) : '?'} ${airport ?? '?'}${date && date !== day ? ` (${shortDate(date)})` : ''}`
   const hasAdminTimes = !!(flight.adminDepartTime || flight.adminArriveTime)
-  const missingAirport = arrival ? !flight.origin : !flight.destination
+  const routeFromAirline = flight.apiStatus === 'FOUND' || flight.apiStatus === 'MISMATCH'
 
   return (
     <div className="p-3 rounded-xl border bg-white border-zinc-200 space-y-2 font-karla">
@@ -179,7 +179,7 @@ export default function FlightCard({ flight, guestsById, onOpenEditGuest, showDa
                 className={input}
               />
             </label>
-            {missingAirport && (
+            {!routeFromAirline && (
               <label>
                 <span className={label}>{arrival ? 'From' : 'To'} (airport)</span>
                 <input
