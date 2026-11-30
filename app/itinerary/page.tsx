@@ -76,6 +76,7 @@ export default async function Itinerary({ searchParams }: { searchParams: Promis
               .map((f) => ({ id: f.id, name: f.name }))
         : []
 
+    const people = viewer ? itineraryPeople(entries, viewer, groupMembers) : []
     let content
     if (isAdmin && !previewing) {
         const guestNames = new Map(
@@ -83,13 +84,13 @@ export default async function Itinerary({ searchParams }: { searchParams: Promis
         )
         const groupNames = new Map(groups.map((g) => [g.id, g.name]))
         content = <ItineraryTimeline events={buildAdminItinerary(entries, groupNames, guestNames)} people={[]} nowOverride={nowOverride} />
-    } else if (viewer && itineraryPeople(entries, viewer, groupMembers).length) {
-        const guestIds = viewer.guests.map((g) => g.id)
-        const flights = flightEvents(await loadFamilyFlights(guestIds), guestIds)
+    } else if (viewer && people.length) {
+        const familyFlights = await loadFamilyFlights(people.map((g) => g.id))
+        const flights = flightEvents(familyFlights, viewer.guests.map((g) => g.id))
         content = (
             <ItineraryTimeline
                 events={buildItinerary(entries, viewer, groupMembers, flights)}
-                people={itineraryPeople(entries, viewer, groupMembers).map((g) => ({
+                people={people.map((g) => ({
                     id: g.id,
                     name: g.name.split(' ')[0] || g.name,
                 }))}

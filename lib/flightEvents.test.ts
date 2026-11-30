@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { flightEvents, ViewerFlight } from './flightEvents'
-import { buildItinerary, EntryData, Viewer } from './itinerary'
+import { buildItinerary, EntryData, itineraryPeople, Viewer } from './itinerary'
 
 const flight = (over: Partial<ViewerFlight> = {}): ViewerFlight => ({
   id: 'dl595',
@@ -114,4 +114,23 @@ test('buildItinerary slots flights in by Cabo time, names who is on them, and ne
       ['welcome', '17:30', null],
     ],
   )
+})
+
+test('a declined member’s flight is left out, but their reports still count as the family’s', () => {
+  const guest = (id: string, attending: boolean) => ({ id, name: id, isAttendingWelcome: attending, isAttendingRehearsalDinner: null, isAttendingWedding: attending })
+  const viewer: Viewer = { guests: [guest('amy', true), guest('ben', false)], isRehearsalDinnerInvited: false, persianTime: false }
+  const entry: EntryData = {
+    id: 'welcome', parentId: null, date: '2026-12-10', startTime: '18:00', endTime: null, title: 'welcome', description: null, location: null, locationUrl: null,
+    dressCode: null, audience: 'GUESTS', rsvpEvent: 'WELCOME', persianTimeMinutes: 0, sortOrder: 0, groupIds: [], guestIds: [],
+  }
+  const people = itineraryPeople([entry], viewer, new Map()).map((g) => g.id)
+  assert.deepEqual(people, ['amy'])
+  // Flights are loaded for the scheduled people only, so ben's own flight never reaches flightEvents
+  const flights = flightEvents([flight({ guestIds: people, reports: [report('ben', '09:05', '12:25')] })], ['amy', 'ben'])
+  const out = buildItinerary([entry], viewer, new Map(), flights)
+  assert.deepEqual(out.map((e) => [e.id, e.guestIds, e.flight?.status ?? null]), [
+    ['flight-dl595-depart', null, 'CONFIRMED'],
+    ['flight-dl595-land', null, 'CONFIRMED'],
+    ['welcome', null, null],
+  ])
 })
