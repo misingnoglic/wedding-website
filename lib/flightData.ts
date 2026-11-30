@@ -8,6 +8,7 @@ import {
   airlineChanges,
   flightLabel,
   flightTargets,
+  originUtcOffset,
   resolveFlightTimes,
   unusableFlightEntries,
   type GuestFlightFields,
@@ -196,3 +197,16 @@ export async function loadFlightBoard() {
 
 export type FlightBoard = Awaited<ReturnType<typeof loadFlightBoard>>
 export type FlightOnBoard = FlightBoard['arrivals'][number]
+
+/** The flights these guests (one family) are on, with everyone's reports and which of these guests are on each */
+export async function loadFamilyFlights(guestIds: string[]) {
+  const ours = { where: { id: { in: guestIds } }, select: { id: true } }
+  const rows = await db.flight.findMany({
+    where: { OR: [{ arrivalGuests: { some: { id: { in: guestIds } } } }, { departureGuests: { some: { id: { in: guestIds } } } }] },
+    include: { arrivalGuests: ours, departureGuests: ours, reports: true },
+  })
+  return rows.map(({ arrivalGuests, departureGuests, apiRaw, ...f }) => {
+    const onIt = new Set([...arrivalGuests, ...departureGuests].map((g) => g.id))
+    return { ...f, originUtcOffset: originUtcOffset({ ...f, apiRaw }), guestIds: guestIds.filter((id) => onIt.has(id)) }
+  })
+}

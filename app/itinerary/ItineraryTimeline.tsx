@@ -11,6 +11,7 @@ import {
     VisibleEvent,
     VisibleItem,
 } from '@/lib/itinerary'
+import FlightPanel from './FlightPanel'
 
 type Item = VisibleItem & { note?: string }
 type Event = VisibleEvent & { note?: string; children: Item[] }
@@ -21,6 +22,8 @@ interface Props {
     people: { id: string; name: string }[]
     /** Pretend it's this moment (ms), to preview the "now" marker */
     nowOverride?: number | null
+    /** An admin previewing a family: flight questions are shown but can't be answered */
+    readOnly?: boolean
 }
 
 interface Row {
@@ -30,6 +33,7 @@ interface Row {
     start: number
     end: number
     dressCode?: string | null
+    flight?: VisibleEvent['flight']
 }
 
 const TICK_MS = 30_000
@@ -57,7 +61,7 @@ function instants(date: string, item: Item, eventStart: number) {
     return { start, end }
 }
 
-export default function ItineraryTimeline({ events, people, nowOverride }: Props) {
+export default function ItineraryTimeline({ events, people, nowOverride, readOnly = false }: Props) {
     const [person, setPerson] = useState<string | null>(null)
     const clock = useSyncExternalStore(subscribeClock, readClock, () => null)
     const now = nowOverride ?? clock
@@ -84,6 +88,7 @@ export default function ItineraryTimeline({ events, people, nowOverride }: Props
                 // An event is over once it and all its steps are
                 end: Math.max(own.end, ...steps.map((s) => s.end)),
                 dressCode: event.dressCode,
+                flight: event.flight,
             },
             ...steps.map((s) => ({ key: s.item.id, kind: 'step' as const, item: s.item, start: s.start, end: s.end })),
         ]
@@ -181,9 +186,20 @@ export default function ItineraryTimeline({ events, people, nowOverride }: Props
                                                 isEvent ? 'text-sm text-sage pt-1' : 'text-xs text-zinc-500 pt-1'
                                             }`}
                                         >
-                                            {formatTime(row.item.startTime)}
-                                            {row.item.endTime && (
-                                                <span className="block text-[11px] text-zinc-400">to {formatTime(row.item.endTime)}</span>
+                                            {row.flight ? (
+                                                row.flight.time && (
+                                                    <>
+                                                        {formatTime(row.flight.time)}
+                                                        {row.flight.zone && <span className="block text-[11px] text-zinc-400">{row.flight.zone}</span>}
+                                                    </>
+                                                )
+                                            ) : (
+                                                <>
+                                                    {formatTime(row.item.startTime)}
+                                                    {row.item.endTime && (
+                                                        <span className="block text-[11px] text-zinc-400">to {formatTime(row.item.endTime)}</span>
+                                                    )}
+                                                </>
                                             )}
                                         </span>
                                         <span className="flex justify-center pt-1.5">
@@ -200,6 +216,7 @@ export default function ItineraryTimeline({ events, people, nowOverride }: Props
                                             <PersonTag text={tag(row.item.guestIds)} />
                                             <Details item={row.item} small={!isEvent} />
                                             <DressCode text={row.dressCode} />
+                                            {row.flight && <FlightPanel flight={row.flight} readOnly={readOnly} />}
                                         </div>
                                     </li>
                                 </Fragment>
