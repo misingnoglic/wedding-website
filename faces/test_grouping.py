@@ -1,0 +1,158 @@
+import unittest
+import numpy as np
+
+from grouping import (
+    FaceRecord,
+    GroupState,
+    GroupingParams,
+    assign_face_to_group,
+    combine_flip_tta,
+    decide_tag_for_face,
+    l2_normalize,
+    landmark_geometry_ok,
+    regroup_all_faces,
+)
+
+
+def make_vec(seed: int, base: np.ndarray | None = None, noise: float = 0.0) -> np.ndarray:
+    rng = np.random.default_rng(seed)
+    if base is None:
+        return l2_normalize(rng.standard_normal(512).astype(np.float32))
+    return l2_normalize(base + noise * rng.standard_normal(512).astype(np.float32))
+
+
+class TestGrouping(unittest.TestCase):
+    def test_same_photo_rule_keeps_siblings_apart(self):
+        # Two similar-looking people (distance ~0.58, under grouping cutoff 0.62) in the same photo
+        arya_base = make_vec(1)
+        # Create a sibling vector at cosine distance ~0.55 from arya_base
+        ortho = make_vec(2)
+        ortho = l2_normalize(ortho - np.dot(ortho, arya_base) * arya_base)
+        brother_base = l2_normalize(0.45 * arya_base + np.sqrt(1 - 0.45**2) * ortho)
+
+        groups: dict[str, GroupState] = {}
+        f1 = FaceRecord("f1", "photo1", arya_base, "grouped", quality=0.9)
+        f2 = FaceRecord("f2", "photo1", brother_base, "grouped", quality=0.9)
+
+        g1, _ = assign_face_to_group(f1, groups)
+        g2, _ = assign_face_to_group(f2, groups)
+
+        self.assertIsNotNone(g1)
+        self.assertIsNotNone(g2)
+        self.assertNotEqual(g1, g2)
+
+    def test_second_best_margin_prevents_sibling_mis_autotag(self):
+        arya_base = make_vec(10)
+        ortho = make_vec(11)
+        ortho = l2_normalize(ortho - np.dot(ortho, arya_base) * arya_base)
+        # Put brother at cosine distance ~0.50 from arya, and query halfway between them
+        brother_base = l2_normalize(0.50 * arya_base + np.sqrt(1 - 0.50**2) * ortho)
+        ambiguous = l2_normalize(0.51 * arya_base + 0.49 * brother_base)
+
+        groups = {
+            "g_arya": GroupState(
+                group_id="g_arya",
+                guest_id="guest_arya",
+                confirmed_media_ids={"p1", "p2", "p3"},
+                embeddings=[arya_base],
+                weights=[1.0],
+                confirmed_embeddings=[arya_base],
+            ),
+            "g_bro": GroupState(
+                group_id="g_bro",
+                guest_id="guest_bro",
+                confirmed_media_ids={"p4", "p5", "p6"},
+                embeddings=[brother_base],
+                weights=[1.0],
+                confirmed_embeddings=[brother_base],
+            ),
+        }
+
+        face = FaceRecord("f_amb", "p99", ambiguous, "grouped", quality=0.8)
+        decision = decide_tag_for_face(face, groups, set(), GroupingParams())
+        # Even though distance < 0.52, margin between Arya & Brother is tiny -> asks instead of wrong auto-tag!
+        self.assertEqual(decision.action, "ask_confirm")
+        self.assertEqual(len(decision.candidates), 2)
+
+    def test_requires_three_confirmations_before_autotag(self):
+        base = make_vec(20)
+        query = make_vec(21, base=base, noise=0.02)
+
+        groups = {
+            "g1": GroupState(
+                group_id="g1",
+                guest_id="guest_1",
+                confirmed_media_ids={"p1", "p2"},  # only 2 confirmations
+                embeddings=[base],
+                weights=[1.0],
+                confirmed_embeddings=[base],
+            )
+        }
+        face = FaceRecord("f1", "p3", query, "grouped", quality=0.9)
+        d2 = decide_tag_for_face(face, groups, set(), GroupingParams())
+        self.assertEqual(d2.action, "ask_confirm")
+
+        groups["g1"].confirmed_media_ids.add("p_extra")  # now 3 confirmations
+        d3 = decide_tag_for_face(face, groups, set(), GroupingParams())
+        self.assertEqual(d3.action, "auto_tag")
+        self.assertEqual(d3.guest_id, "guest_1")
+
+    def test_face_decline_blocks_rejoining_and_autotag(self):
+        base = make_vec(30)
+        groups = {
+            "g1": GroupState(
+                group_id="g1",
+                guest_id="guest_1",
+                confirmed_media_ids={"p1", "p2", "p3"},
+                embeddings=[base],
+                weights=[1.0],
+                confirmed_embeddings=[base],
+            )
+        }
+        face = FaceRecord("f1", "p4", base, "grouped", quality=0.9, declined_guest_ids={"guest_1"})
+        gid, _ = assign_face_to_group(face, groups)
+        self.assertNotEqual(gid, "g1")
+        decision = decide_tag_for_face(face, groups, set(), GroupingParams())
+        self.assertEqual(decision.action, "ask_who")
+
+    def test_regroup_preserves_locked_decisions(self):
+        base = make_vec(40)
+        locked = {
+            "g_named": GroupState(
+                group_id="g_named",
+                guest_id="guest_a",
+                confirmed_media_ids={"p1"},
+                face_ids=["f_locked"],
+                media_ids={"p1"},
+                embeddings=[base],
+                weights=[1.0],
+                confirmed_embeddings=[base],
+            )
+        }
+        f_locked = FaceRecord("f_locked", "p1", base, "grouped", is_locked=True, group_id="g_named")
+        f_new = FaceRecord("f_new", "p2", make_vec(41, base=base, noise=0.02), "grouped", quality=0.9)
+
+        out = regroup_all_faces([f_locked, f_new], locked)
+        self.assertIn("f_new", out["g_named"].face_ids)
+        self.assertIn("f_locked", out["g_named"].face_ids)
+
+    def test_landmark_geometry_rejects_bad_false_positives(self):
+        # Upside-down / nonsensical landmarks (like a clock)
+        box = np.array([0, 0, 100, 100], dtype=np.float32)
+        bad_lm = np.array([[30, 80], [70, 80], [50, 50], [35, 20], [65, 20]], dtype=np.float32)
+        ok, reason = landmark_geometry_ok(box, bad_lm)
+        self.assertFalse(ok)
+        self.assertEqual(reason, "bad_vertical_order")
+
+        # Valid upright face landmarks
+        good_lm = np.array([[32, 38], [68, 38], [50, 55], [36, 75], [64, 75]], dtype=np.float32)
+        ok2, _ = landmark_geometry_ok(box, good_lm)
+        self.assertTrue(ok2)
+
+    def test_combine_flip_tta_stays_unit_length(self):
+        v = combine_flip_tta(make_vec(50), make_vec(51))
+        self.assertAlmostEqual(float(np.linalg.norm(v)), 1.0, places=5)
+
+
+if __name__ == "__main__":
+    unittest.main()

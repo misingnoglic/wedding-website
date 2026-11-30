@@ -1,0 +1,351 @@
+"""Pure face quality, alignment, embedding normalization, and clustering rules.
+
+Kept free of DB/R2 I/O so it can be unit-tested and benchmarked directly.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Iterable
+
+import numpy as np
+
+MODEL_NAME = "auraface-v1-int8-qop-tta"
+
+# Standard ArcFace 112x112 5-point destination landmarks
+ARCFACE_DST = np.array(
+    [
+        [38.2946, 51.6963],
+        [73.5318, 51.5014],
+        [56.0252, 71.7366],
+        [41.5493, 92.3655],
+        [70.7299, 92.2041],
+    ],
+    dtype=np.float32,
+)
+
+
+def cosine_distance(a: np.ndarray, b: np.ndarray) -> float:
+    return float(1.0 - float(np.dot(a, b)))
+
+
+def l2_normalize(vec: np.ndarray) -> np.ndarray:
+    v = np.asarray(vec, dtype=np.float32).flatten()
+    norm = float(np.linalg.norm(v))
+    if norm < 1e-8:
+        return v
+    return v / norm
+
+
+def combine_flip_tta(emb_orig: np.ndarray, emb_flip: np.ndarray) -> np.ndarray:
+    """Horizontal-flip TTA: averages original and mirrored embeddings, then L2-normalizes."""
+    return l2_normalize(l2_normalize(emb_orig) + l2_normalize(emb_flip))
+
+
+def frontalness(lm: np.ndarray) -> float:
+    """0..1 score of how centered the nose is between the eyes (1 = straight on)."""
+    le, re, nose = lm[0], lm[1], lm[2]
+    eye = re - le
+    denom = float(np.dot(eye, eye)) + 1e-6
+    t = float(np.dot(nose - le, eye)) / denom
+    return float(max(0.0, 1.0 - abs(t - 0.5) * 2.0))
+
+
+def landmark_geometry_ok(box: np.ndarray, lm: np.ndarray) -> tuple[bool, str | None]:
+    """Reject obvious non-face false positives (clocks, glasses, patterns) via 5-point geometry."""
+    bw, bh = float(box[2]), float(box[3])
+    if bw <= 1 or bh <= 1:
+        return False, "tiny_box"
+
+    aspect = bw / bh
+    if aspect < 0.45 or aspect > 1.8:
+        return False, "bad_aspect"
+
+    le, re, nose, lm_m, rm_m = lm[0], lm[1], lm[2], lm[3], lm[4]
+    eye_dist = float(np.linalg.norm(re - le))
+    mouth_dist = float(np.linalg.norm(rm_m - lm_m))
+    eye_mid_y = 0.5 * (float(le[1]) + float(re[1]))
+    mouth_mid_y = 0.5 * (float(lm_m[1]) + float(rm_m[1]))
+
+    # Eyes should be meaningfully spaced relative to face box width
+    if eye_dist < 0.16 * bw or eye_dist > 0.85 * bw:
+        return False, "bad_eye_spacing"
+
+    # Mouth corners should be below eyes (after upright EXIF rotation)
+    if mouth_mid_y <= eye_mid_y + 0.12 * bh:
+        return False, "bad_vertical_order"
+
+    # Nose should lie between eye line and mouth line (with small tolerance for tilt)
+    if float(nose[1]) < eye_mid_y - 0.1 * bh or float(nose[1]) > mouth_mid_y + 0.08 * bh:
+        return False, "bad_nose_position"
+
+    if mouth_dist < 0.10 * bw or mouth_dist > 0.85 * bw:
+        return False, "bad_mouth_width"
+
+    return True, None
+
+
+def assess_face_quality(
+    box: np.ndarray,
+    lm: np.ndarray,
+    det_score: float,
+    brightness: float,
+    sharpness: float,
+) -> tuple[str, float, str | None]:
+    """Classify a detected face into ('grouped' | 'unsure' | 'dismissed') + 0..1 quality score."""
+    geom_ok, geom_reason = landmark_geometry_ok(box, lm)
+    if not geom_ok and det_score < 0.88:
+        return "dismissed", 0.0, geom_reason
+
+    size = float(min(box[2], box[3]))
+    front = frontalness(lm)
+
+    # Composite quality score (used for weighting centroids & picking clearest face to ask about)
+    size_s = min(1.0, size / 120.0)
+    bright_s = min(1.0, max(0.0, (brightness - 25.0) / 80.0))
+    sharp_s = min(1.0, sharpness / 120.0)
+    quality = float(0.35 * front + 0.30 * size_s + 0.20 * sharp_s + 0.15 * bright_s)
+
+    if size < 40.0:
+        return "unsure", quality, "too_small"
+    if front < 0.25:
+        return "unsure", quality, "profile"
+    if brightness < 35.0:
+        return "unsure", quality, "too_dark"
+    if sharpness < 18.0:
+        return "unsure", quality, "blurry"
+    if not geom_ok:
+        return "unsure", quality, geom_reason
+
+    return "grouped", quality, None
+
+
+@dataclass
+class FaceRecord:
+    face_id: str
+    media_id: str
+    embedding: np.ndarray
+    state: str  # 'grouped' | 'unsure' | 'dismissed'
+    quality: float = 0.5
+    is_locked: bool = False
+    group_id: str | None = None
+    declined_guest_ids: set[str] = field(default_factory=set)
+
+
+@dataclass
+class GroupState:
+    group_id: str
+    guest_id: str | None = None
+    kind: str = "person"  # 'person' | 'not_a_guest' | 'not_a_face'
+    confirmed_media_ids: set[str] = field(default_factory=set)
+    face_ids: list[str] = field(default_factory=list)
+    media_ids: set[str] = field(default_factory=set)
+    embeddings: list[np.ndarray] = field(default_factory=list)
+    weights: list[float] = field(default_factory=list)
+    confirmed_embeddings: list[np.ndarray] = field(default_factory=list)
+
+    def centroid(self) -> np.ndarray | None:
+        if not self.embeddings:
+            return None
+        w = np.asarray(self.weights, dtype=np.float32)[:, None]
+        stacked = np.stack(self.embeddings, axis=0)
+        return l2_normalize((stacked * w).sum(axis=0))
+
+    def confirmed_centroid(self) -> np.ndarray | None:
+        if not self.confirmed_embeddings:
+            return self.centroid()
+        stacked = np.stack(self.confirmed_embeddings, axis=0)
+        return l2_normalize(stacked.mean(axis=0))
+
+    def max_distance_to(self, emb: np.ndarray) -> float:
+        if not self.embeddings:
+            return 2.0
+        return max(cosine_distance(emb, e) for e in self.embeddings)
+
+
+@dataclass
+class GroupingParams:
+    grouping_cutoff: float = 0.62
+    complete_link_guard: float = 0.78  # prevents chaining across distinct similar people
+    unsure_join_cutoff: float = 0.50
+    auto_tag_cutoff: float = 0.52
+    ask_band_top: float = 0.58
+    second_best_margin: float = 0.06  # if two named guests are within 0.06, ask instead of auto-tag
+    confirmations_needed: int = 3
+
+
+@dataclass
+class TagDecision:
+    action: str  # 'auto_tag' | 'ask_confirm' | 'ask_who' | 'none'
+    guest_id: str | None = None
+    distance: float | None = None
+    candidates: list[tuple[str, float]] = field(default_factory=list)
+
+
+def assign_face_to_group(
+    face: FaceRecord,
+    groups: dict[str, GroupState],
+    params: GroupingParams = GroupingParams(),
+    new_group_id_fn=None,
+) -> tuple[str | None, float | None]:
+    """Assign a single face to the best valid group using centroid + complete-link guard + same-photo rule."""
+    if face.state == "dismissed":
+        return None, None
+
+    emb = l2_normalize(face.embedding)
+    cutoff = params.grouping_cutoff if face.state == "grouped" else params.unsure_join_cutoff
+
+    best_gid: str | None = None
+    best_dist = 2.0
+
+    for gid, grp in groups.items():
+        if grp.kind != "person":
+            continue
+        # Hard rule: one person never appears twice in the same photo
+        if face.media_id in grp.media_ids:
+            continue
+        # Respect explicit "not this person" declines
+        if grp.guest_id and grp.guest_id in face.declined_guest_ids:
+            continue
+
+        centroid = grp.centroid()
+        if centroid is None:
+            continue
+
+        dist = cosine_distance(emb, centroid)
+        if dist >= cutoff:
+            continue
+
+        # Complete-linkage guard: reject chaining if this face is very far from existing members
+        if grp.max_distance_to(emb) > params.complete_link_guard:
+            continue
+
+        if dist < best_dist:
+            best_dist = dist
+            best_gid = gid
+
+    if best_gid is not None:
+        grp = groups[best_gid]
+        grp.face_ids.append(face.face_id)
+        grp.media_ids.add(face.media_id)
+        grp.embeddings.append(emb)
+        grp.weights.append(max(0.2, face.quality))
+        face.group_id = best_gid
+        return best_gid, best_dist
+
+    if face.state == "unsure":
+        return None, None
+
+    gid = new_group_id_fn() if new_group_id_fn else f"grp_{len(groups) + 1}"
+    groups[gid] = GroupState(
+        group_id=gid,
+        face_ids=[face.face_id],
+        media_ids={face.media_id},
+        embeddings=[emb],
+        weights=[max(0.2, face.quality)],
+    )
+    face.group_id = gid
+    return gid, None
+
+
+def decide_tag_for_face(
+    face: FaceRecord,
+    groups: dict[str, GroupState],
+    existing_media_guest_ids: set[str],
+    params: GroupingParams = GroupingParams(),
+) -> TagDecision:
+    """Decide whether to auto-tag, ask 'Is this X?', or ask 'Who is this?'."""
+    if face.state == "dismissed":
+        return TagDecision(action="none")
+
+    emb = l2_normalize(face.embedding)
+    scored: list[tuple[str, float, int]] = []
+
+    for grp in groups.values():
+        if grp.kind != "person" or not grp.guest_id:
+            continue
+        if grp.guest_id in face.declined_guest_ids:
+            continue
+        if grp.guest_id in existing_media_guest_ids:
+            continue
+
+        c = grp.confirmed_centroid()
+        if c is None:
+            continue
+        d = cosine_distance(emb, c)
+        scored.append((grp.guest_id, d, len(grp.confirmed_media_ids)))
+
+    scored.sort(key=lambda item: item[1])
+    if not scored:
+        return TagDecision(action="ask_who" if face.state == "grouped" else "none")
+
+    best_guest, best_dist, best_conf = scored[0]
+    second_dist = scored[1][1] if len(scored) > 1 else 2.0
+    margin = second_dist - best_dist
+
+    top_candidates = [(gid, round(d, 4)) for gid, d, _ in scored[:3] if d <= params.ask_band_top]
+
+    if (
+        best_conf >= params.confirmations_needed
+        and best_dist < params.auto_tag_cutoff
+        and margin >= params.second_best_margin
+    ):
+        return TagDecision(
+            action="auto_tag",
+            guest_id=best_guest,
+            distance=best_dist,
+            candidates=top_candidates,
+        )
+
+    if best_dist <= params.ask_band_top and face.state == "grouped":
+        return TagDecision(
+            action="ask_confirm",
+            guest_id=best_guest,
+            distance=best_dist,
+            candidates=top_candidates,
+        )
+
+    return TagDecision(
+        action="ask_who" if face.state == "grouped" else "none",
+        candidates=top_candidates,
+    )
+
+
+def regroup_all_faces(
+    faces: Iterable[FaceRecord],
+    locked_groups: dict[str, GroupState],
+    params: GroupingParams = GroupingParams(),
+) -> dict[str, GroupState]:
+    """Global regrouping preserving all locked/confirmed faces & cannot-link constraints.
+
+    Processes highest-quality faces first so clean frontal portraits anchor centroids
+    before noisy/flash-lit faces are attached.
+    """
+    groups: dict[str, GroupState] = {}
+    for gid, lg in locked_groups.items():
+        groups[gid] = GroupState(
+            group_id=gid,
+            guest_id=lg.guest_id,
+            kind=lg.kind,
+            confirmed_media_ids=set(lg.confirmed_media_ids),
+            face_ids=list(lg.face_ids),
+            media_ids=set(lg.media_ids),
+            embeddings=list(lg.embeddings),
+            weights=list(lg.weights),
+            confirmed_embeddings=list(lg.confirmed_embeddings),
+        )
+
+    unlocked = [f for f in faces if not f.is_locked and f.state != "dismissed"]
+    # Quality-first ordering prevents early noisy faces from mis-anchoring a cluster
+    unlocked.sort(key=lambda f: (f.state == "grouped", f.quality), reverse=True)
+
+    counter = 0
+
+    def next_id() -> str:
+        nonlocal counter
+        counter += 1
+        return f"regroup_{counter}"
+
+    for face in unlocked:
+        assign_face_to_group(face, groups, params=params, new_group_id_fn=next_id)
+
+    return groups
