@@ -61,6 +61,11 @@ export default function Header() {
     }, [pathname]);
 
     const navLinks = isAdmin ? [...links, { href: "/admin", label: "Admin" }] : links;
+    const mobileNavLinks = [
+        ...links,
+        { href: "/currency", label: "Currency" },
+        ...(isAdmin ? [{ href: "/admin", label: "Admin" }] : []),
+    ];
 
     return (
         <header className="w-full bg-white/90 backdrop-blur-sm border-b border-zinc-200 relative z-50">
@@ -135,9 +140,9 @@ export default function Header() {
 
             {/* Mobile Navigation Menu */}
             {isOpen && (
-                <div className="md:hidden fixed top-0 left-0 w-full h-screen bg-white/95 backdrop-blur-lg z-[100] flex flex-col items-center justify-center">
-                    <nav className="flex flex-col space-y-8 text-center">
-                        {navLinks.map((link) => (
+                <div className="md:hidden fixed top-0 left-0 w-full h-screen bg-white/95 backdrop-blur-lg z-[100] flex flex-col items-center justify-center overflow-y-auto py-16">
+                    <nav className="flex flex-col space-y-6 text-center">
+                        {mobileNavLinks.map((link) => (
                             <Link
                                 key={link.href}
                                 href={link.href}
