@@ -5,6 +5,7 @@ import { getOptionalSession } from '@/lib/auth'
 import { loadFeedPosts } from '@/lib/feedData'
 import { guessWeddingEvent, isWeddingEvent } from '@/lib/feedEvents'
 import { enqueueFaceJobs } from '@/lib/faceQueue'
+import { verifyUploadTicket } from '@/lib/uploadTicket'
 
 export async function GET(req: Request) {
   const session = await getOptionalSession()
@@ -47,6 +48,7 @@ export async function GET(req: Request) {
 interface IncomingMediaItem {
   mediaId: string
   r2OriginalKey: string
+  uploadTicket?: string
   originalFilename?: string | null
   mimeType?: string | null
   fileSizeBytes?: number | null
@@ -85,6 +87,47 @@ export async function POST(req: Request) {
 
   if (!postingGuest) {
     return NextResponse.json({ error: 'No guest found for this family.' }, { status: 400 })
+  }
+
+  // Verify every media item carries a valid HMAC upload ticket minted by this family
+  const seenIds = new Set<string>()
+  const seenKeys = new Set<string>()
+  for (const m of rawMedia) {
+    if (
+      typeof m?.mediaId !== 'string' ||
+      typeof m?.r2OriginalKey !== 'string' ||
+      seenIds.has(m.mediaId) ||
+      seenKeys.has(m.r2OriginalKey) ||
+      !verifyUploadTicket(m.uploadTicket, {
+        familyId: session.family.id,
+        mediaId: m.mediaId,
+        r2Key: m.r2OriginalKey,
+      })
+    ) {
+      return NextResponse.json(
+        { error: 'Invalid or expired upload authorization. Please re-upload your photos.' },
+        { status: 403 }
+      )
+    }
+    seenIds.add(m.mediaId)
+    seenKeys.add(m.r2OriginalKey)
+  }
+
+  // Prevent ticket replay or claiming an already-attached R2 key
+  const alreadyClaimed = await db.media.findFirst({
+    where: {
+      OR: [
+        { id: { in: Array.from(seenIds) } },
+        { r2OriginalKey: { in: Array.from(seenKeys) } },
+      ],
+    },
+    select: { id: true },
+  })
+  if (alreadyClaimed) {
+    return NextResponse.json(
+      { error: 'One or more uploaded photos were already posted.' },
+      { status: 409 }
+    )
   }
 
   const firstTakenAt = rawMedia.find((m) => m.takenAt)?.takenAt ?? null
@@ -127,9 +170,10 @@ export async function POST(req: Request) {
     viewerFamilyId: session.family.id,
     viewerGuestId: postingGuest.id,
     viewerIsAdmin: session.family.isAdmin,
-    limit: 5,
+    postId: post.id,
+    limit: 1,
   })
-  const created = posts.find((p) => p.id === post.id) ?? null
+  const created = posts[0] ?? null
 
   return NextResponse.json({
     postId: post.id,

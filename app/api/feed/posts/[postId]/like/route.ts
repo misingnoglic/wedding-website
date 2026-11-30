@@ -3,7 +3,7 @@ import { db } from '@/lib/db'
 import { getOptionalSession } from '@/lib/auth'
 
 export async function POST(
-  _req: Request,
+  req: Request,
   context: { params: Promise<{ postId: string }> }
 ) {
   const session = await getOptionalSession()
@@ -18,16 +18,41 @@ export async function POST(
   }
 
   const { postId } = await context.params
-  const existing = await db.like.findUnique({
-    where: { postId_guestId: { postId, guestId: guest.id } },
+  const post = await db.post.findFirst({
+    where: {
+      id: postId,
+      ...(session.family.isAdmin ? {} : { hiddenAt: null }),
+    },
+    select: { id: true },
   })
+  if (!post) {
+    return NextResponse.json({ error: 'Post not found' }, { status: 404 })
+  }
 
-  if (existing) {
-    await db.like.delete({ where: { postId_guestId: { postId, guestId: guest.id } } })
+  const body = (await req.json().catch(() => null)) as { liked?: boolean } | null
+  let desiredLiked: boolean
+  if (typeof body?.liked === 'boolean') {
+    desiredLiked = body.liked
   } else {
-    await db.like.create({ data: { postId, guestId: guest.id } })
+    const existing = await db.like.findUnique({
+      where: { postId_guestId: { postId, guestId: guest.id } },
+      select: { postId: true },
+    })
+    desiredLiked = !existing
+  }
+
+  if (desiredLiked) {
+    await db.like.upsert({
+      where: { postId_guestId: { postId, guestId: guest.id } },
+      create: { postId, guestId: guest.id },
+      update: {},
+    })
+  } else {
+    await db.like.deleteMany({
+      where: { postId, guestId: guest.id },
+    })
   }
 
   const likeCount = await db.like.count({ where: { postId } })
-  return NextResponse.json({ liked: !existing, likeCount })
+  return NextResponse.json({ liked: desiredLiked, likeCount })
 }
