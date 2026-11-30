@@ -39,6 +39,10 @@ export function getR2Client(): S3Client {
       accessKeyId,
       secretAccessKey,
     },
+    // AWS SDK v3.729+ appends x-amz-checksum-crc32=AAAAAA== to presigned
+    // PutObject URLs by default, which breaks browser direct PUTs to R2.
+    requestChecksumCalculation: 'WHEN_REQUIRED',
+    responseChecksumValidation: 'WHEN_REQUIRED',
   })
   return cachedClient
 }
