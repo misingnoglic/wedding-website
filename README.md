@@ -27,8 +27,32 @@ Schema changes go through Prisma Migrate. Every change is a reviewed SQL file in
 as it stood when we switched. It is marked as already applied in production and
 was never run there.
 
-Locally, `.env` holds two URLs: `DATABASE_URL` is **production** and
-`DEV_DATABASE_URL` is the dev database (a copy of production).
+### Which database
+
+`.env` holds three URLs:
+
+- `DEV_DATABASE_URL`: the dev database (a copy of production).
+- `PROD_DATABASE_URL`: production.
+- `DATABASE_URL`: the database the app is using right now. Set it to the dev
+  or the production value to switch what `npm run dev` talks to. On Vercel it is
+  production.
+
+`prisma.config.ts` picks the database for each Prisma CLI command, and every run
+prints which one (host and database name, never the password), for example
+`Prisma target: DEV_DATABASE_URL → ep-….neon.tech/neondb`:
+
+- `migrate dev`, `migrate reset` and `db push` **always** use
+  `DEV_DATABASE_URL` and refuse to run if it isn't set or if
+  `PRISMA_TARGET=prod`. They can drop and recreate a whole database (or, for
+  `db push`, change it without leaving a migration behind), so they can never
+  reach production, whatever `DATABASE_URL` says. This also covers
+  `npx prisma ...` typed directly.
+- `PRISMA_TARGET=prod` uses `PROD_DATABASE_URL`. It's the only way the CLI
+  selects production explicitly.
+- Everything else (`migrate status`, `migrate deploy`, `studio`, `generate`)
+  uses `DATABASE_URL`.
+
+### Making and shipping a change
 
 1. **Make the migration against dev.** Edit `prisma/schema.prisma`, then:
 
@@ -36,10 +60,8 @@ Locally, `.env` holds two URLs: `DATABASE_URL` is **production** and
    npm run db:migrate-dev -- --name describe_the_change
    ```
 
-   This runs `prisma migrate dev` with `DATABASE_URL` pointed at
-   `DEV_DATABASE_URL`. It writes
-   `prisma/migrations/<timestamp>_describe_the_change/migration.sql` and applies
-   it to dev.
+   This writes `prisma/migrations/<timestamp>_describe_the_change/migration.sql`
+   and applies it to dev.
 2. **Review and commit the SQL** together with the schema change.
 3. **Back up production first** before any migration that drops or changes
    columns or tables: create a Neon branch, or note the time so you can use
@@ -51,21 +73,13 @@ Locally, `.env` holds two URLs: `DATABASE_URL` is **production** and
    npm run db:migrate-prod
    ```
 
-   These run `prisma migrate status` and `prisma migrate deploy` against
-   `DATABASE_URL` (production). `migrate deploy` applies only committed
-   migrations that haven't run yet, and never resets anything. It isn't part of
-   `build` or `postinstall`: until after the wedding, production migrations are
-   run by hand.
+   These run `prisma migrate status` and `prisma migrate deploy` with
+   `PRISMA_TARGET=prod`. `migrate deploy` applies only committed migrations that
+   haven't run yet, and never resets anything. It isn't part of `build` or
+   `postinstall`: until after the wedding, production migrations are run by
+   hand.
 
-### Guard rails
-
-`prisma db push`, `prisma migrate dev` and `prisma migrate reset` refuse to run
-unless `DATABASE_URL` equals `DEV_DATABASE_URL`. The check is in
-`prisma.config.ts`, so it also covers `npx prisma ...` typed directly. Because
-`DATABASE_URL` in `.env` is production, one slip would otherwise run them there:
-`migrate dev` and `migrate reset` can drop and recreate the whole database, and
-`db push` changes it without leaving a migration behind. Always use
-`npm run db:migrate-dev`, and never use `db push` again.
+Never use `db push` again.
 
 ### Undoing a migration
 
