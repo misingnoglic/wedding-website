@@ -31,9 +31,6 @@ export async function extractTakenAt(file: File): Promise<string | null> {
   } catch {
     // Non-EXIF images (PNG, screenshots, etc.)
   }
-  if (file.lastModified && file.lastModified > 0) {
-    return new Date(file.lastModified).toISOString()
-  }
   return null
 }
 
@@ -41,13 +38,18 @@ export async function extractTakenAt(file: File): Promise<string | null> {
 // ~224-384 MB total <canvas> memory limit when uploading batches.
 export async function preparePhotoForUpload(
   file: File,
-  options: { originalQuality: boolean; maxLongSide?: number; jpegQuality?: number }
+  options: {
+    originalQuality: boolean
+    maxLongSide?: number
+    jpegQuality?: number
+    precomputedHash?: string
+  }
 ): Promise<PreparedPhoto> {
   const maxLongSide = options.maxLongSide ?? 3000
   const jpegQuality = options.jpegQuality ?? 0.85
 
   const [contentHash, takenAt] = await Promise.all([
-    hashFileSha256(file),
+    options.precomputedHash ? Promise.resolve(options.precomputedHash) : hashFileSha256(file),
     extractTakenAt(file),
   ])
 

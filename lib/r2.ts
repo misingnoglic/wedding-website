@@ -59,13 +59,17 @@ export function mediaVariantKey(
 export async function signR2UploadUrl(
   key: string,
   contentType: string,
-  expiresInSeconds = 900
+  expiresInSeconds = 900,
+  contentLength?: number
 ): Promise<string> {
   const client = getR2Client()
   const command = new PutObjectCommand({
     Bucket: getR2Bucket(),
     Key: key,
     ContentType: contentType,
+    ...(typeof contentLength === 'number' && contentLength > 0
+      ? { ContentLength: contentLength }
+      : {}),
   })
   return getSignedUrl(client, command, { expiresIn: expiresInSeconds })
 }

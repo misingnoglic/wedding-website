@@ -117,6 +117,7 @@ export interface FeedFilterOptions {
   viewerFamilyId: string
   viewerGuestId: string | null
   viewerIsAdmin: boolean
+  postId?: string | null
   event?: string | null
   kind?: 'photo' | 'video' | null
   source?: 'guest' | 'professional' | null
@@ -137,6 +138,9 @@ export async function loadFeedPosts(options: FeedFilterOptions): Promise<{
     hiddenAt: null,
   }
 
+  if (options.postId) {
+    where.id = options.postId
+  }
   if (options.pinnedOnly) {
     where.pinnedAt = { not: null }
   }
