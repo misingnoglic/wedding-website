@@ -1,0 +1,92 @@
+import { NextResponse } from 'next/server'
+import { db } from '@/lib/db'
+import { getOptionalSessionIdentity } from '@/lib/auth'
+import { deleteR2Objects } from '@/lib/r2'
+import { isWeddingEvent } from '@/lib/feedEvents'
+
+export async function PATCH(
+  req: Request,
+  context: { params: Promise<{ postId: string }> }
+) {
+  const session = await getOptionalSessionIdentity()
+  if (!session) {
+    return NextResponse.json({ error: 'Not authenticated' }, { status: 401 })
+  }
+
+  const { postId } = await context.params
+  const post = await db.post.findUnique({
+    where: { id: postId },
+    select: { id: true, postedBy: { select: { familyId: true } } },
+  })
+  if (!post) {
+    return NextResponse.json({ error: 'Post not found' }, { status: 404 })
+  }
+  if (!session.isAdmin && post.postedBy.familyId !== session.familyId) {
+    return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
+  }
+
+  const body = (await req.json().catch(() => null)) as {
+    caption?: string | null
+    event?: string | null
+  } | null
+
+  const data: { caption?: string | null; event?: string } = {}
+  if (body && 'caption' in body) {
+    data.caption =
+      typeof body.caption === 'string' && body.caption.trim()
+        ? body.caption.trim().slice(0, 2000)
+        : null
+  }
+  if (isWeddingEvent(body?.event)) {
+    data.event = body.event
+  }
+
+  const updated = await db.post.update({
+    where: { id: postId },
+    data,
+    select: { id: true, caption: true, event: true },
+  })
+
+  return NextResponse.json({ post: updated })
+}
+
+export async function DELETE(
+  _req: Request,
+  context: { params: Promise<{ postId: string }> }
+) {
+  const session = await getOptionalSessionIdentity()
+  if (!session) {
+    return NextResponse.json({ error: 'Not authenticated' }, { status: 401 })
+  }
+
+  const { postId } = await context.params
+  const post = await db.post.findUnique({
+    where: { id: postId },
+    include: {
+      postedBy: { select: { familyId: true } },
+      media: {
+        select: { r2OriginalKey: true, r2FullKey: true, r2DisplayKey: true, r2ThumbKey: true },
+      },
+    },
+  })
+  if (!post) {
+    return NextResponse.json({ error: 'Post not found' }, { status: 404 })
+  }
+  if (!session.isAdmin && post.postedBy.familyId !== session.familyId) {
+    return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
+  }
+
+  await db.post.delete({ where: { id: postId } })
+
+  const keys = post.media.flatMap((m) => [
+    m.r2OriginalKey,
+    m.r2FullKey,
+    m.r2DisplayKey,
+    m.r2ThumbKey,
+  ])
+  await deleteR2Objects(keys).catch((err) => {
+    console.error('Failed to clean up R2 objects after post delete:', err)
+  })
+
+  return NextResponse.json({ deleted: true })
+}
