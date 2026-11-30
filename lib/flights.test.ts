@@ -10,8 +10,8 @@ import {
   originUtcOffset,
   ReportRecord,
   resolveFlightTimes,
-  timeWindows,
   sourceLabel,
+  timeGroups,
   unusableFlightEntries,
 } from './flights'
 
@@ -200,36 +200,59 @@ const board = (direction: string, date: string, departTime: string | null, arriv
   guests: Array(guests).fill(null),
 })
 
-test('timeWindows: arrivals by day, then 45-minute windows of SJD landing time', () => {
+const spans = (flights: BoardFlight[]) =>
+  timeGroups(flights).map((day) => [day.date, day.groups.map((g) => [g.start, g.end, g.flights.length, g.headcount])])
+
+test('timeGroups: arrivals by day, then by gaps in SJD landing time', () => {
   const a = board('ARRIVAL', '2026-12-09', '08:50', '10:53', 2)
-  const b = board('ARRIVAL', '2026-12-09', '07:00', '11:38') // 45 minutes after a: same window
-  const c = board('ARRIVAL', '2026-12-09', '07:00', '11:39') // 46 minutes after a: next window
-  const d = board('ARRIVAL', '2026-12-09', '06:00', '12:20') // 41 minutes after c
+  const b = board('ARRIVAL', '2026-12-09', '07:00', '11:38') // 45 minutes after a: same group
+  const c = board('ARRIVAL', '2026-12-09', '07:00', '12:24') // 46 minutes after b: new group
+  const d = board('ARRIVAL', '2026-12-09', '06:00', '12:40') // 16 minutes after c
   const unknown = board('ARRIVAL', '2026-12-09', null, null, 3)
   const redEye = board('ARRIVAL', '2026-12-08', '23:30', '06:10', 1, '2026-12-08') // the guest's date, the landing date, wins
   const nextDay = board('ARRIVAL', '2026-12-10', '09:00', '10:00')
-  const days = timeWindows([d, unknown, c, nextDay, a, redEye, b])
-  assert.deepEqual(
-    days.map((day) => [day.date, day.windows.map((w) => [w.start, w.end, w.flights.length, w.headcount])]),
+  const flights = [d, unknown, c, nextDay, a, redEye, b]
+  assert.deepEqual(spans(flights), [
+    ['2026-12-08', [['06:10', '06:10', 1, 1]]],
     [
-      ['2026-12-08', [['06:10', '06:10', 1, 1]]],
+      '2026-12-09',
       [
-        '2026-12-09',
-        [
-          ['10:53', '11:38', 2, 3],
-          ['11:39', '12:20', 2, 2],
-          [null, null, 1, 3],
-        ],
+        ['10:53', '11:38', 2, 3],
+        ['12:24', '12:40', 2, 2],
+        [null, null, 1, 3],
       ],
-      ['2026-12-10', [['10:00', '10:00', 1, 1]]],
-    ]
-  )
-  assert.deepEqual(days[1].windows[0].flights, [a, b])
+    ],
+    ['2026-12-10', [['10:00', '10:00', 1, 1]]],
+  ])
+  assert.deepEqual(timeGroups(flights)[1].groups[0].flights, [a, b])
 })
 
-test('timeWindows: departures go by SJD takeoff time', () => {
-  const days = timeWindows([board('DEPARTURE', '2026-12-13', '14:00', '19:30'), board('DEPARTURE', '2026-12-13', '13:30', '16:00')])
-  assert.deepEqual(days.map((d) => d.windows.map((w) => [w.start, w.end])), [[['13:30', '14:00']]])
+test('timeGroups: flights 10 minutes apart stay together wherever a fixed edge would fall', () => {
+  const at = (t: string) => board('ARRIVAL', '2026-12-09', '08:00', t)
+  assert.deepEqual(spans([at('12:40'), at('12:50')]), [['2026-12-09', [['12:40', '12:50', 2, 2]]]])
+  assert.deepEqual(spans([at('11:55'), at('12:05')]), [['2026-12-09', [['11:55', '12:05', 2, 2]]]])
+})
+
+test('timeGroups: a gap of exactly 45 minutes stays together, more splits', () => {
+  const at = (t: string) => board('ARRIVAL', '2026-12-09', '08:00', t)
+  assert.deepEqual(spans([at('12:00'), at('12:45')]), [['2026-12-09', [['12:00', '12:45', 2, 2]]]])
+  assert.deepEqual(spans([at('12:00'), at('12:46')]), [['2026-12-09', [['12:00', '12:00', 1, 1], ['12:46', '12:46', 1, 1]]]])
+})
+
+test('timeGroups: groups chain while each gap is at most 45 minutes', () => {
+  const at = (t: string) => board('ARRIVAL', '2026-12-09', '08:00', t)
+  assert.deepEqual(spans([at('13:20'), at('12:00'), at('12:40')]), [['2026-12-09', [['12:00', '13:20', 3, 3]]]])
+})
+
+test('timeGroups: a single flight, and flights with no known time', () => {
+  assert.deepEqual(spans([board('ARRIVAL', '2026-12-09', '08:00', '12:08', 4)]), [['2026-12-09', [['12:08', '12:08', 1, 4]]]])
+  const unknown = [board('ARRIVAL', '2026-12-09', null, null, 2), board('ARRIVAL', '2026-12-09', '08:00', null)]
+  assert.deepEqual(spans(unknown), [['2026-12-09', [[null, null, 2, 3]]]])
+})
+
+test('timeGroups: departures go by SJD takeoff time', () => {
+  const days = timeGroups([board('DEPARTURE', '2026-12-13', '14:00', '19:30'), board('DEPARTURE', '2026-12-13', '13:30', '16:00')])
+  assert.deepEqual(days.map((d) => d.groups.map((g) => [g.start, g.end])), [[['13:30', '14:00']]])
 })
 
 test('airlineChanges', () => {

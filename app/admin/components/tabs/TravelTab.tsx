@@ -2,7 +2,7 @@
 
 import { useMemo, type ReactNode } from 'react'
 import type { FlightBoard, FlightOnBoard } from '@/lib/flightData'
-import { attentionReasons, caboTime, timeWindows, type Attention } from '@/lib/flights'
+import { attentionReasons, caboTime, timeGroups, type Attention } from '@/lib/flights'
 import { formatDate, formatTime, formatTimeRange } from '@/lib/itinerary'
 import { AuditEventItem, FlatGuest } from '../../types'
 import FlightCard, { shortDate } from '../travel/FlightCard'
@@ -62,23 +62,23 @@ export default function TravelTab({ guests, flights, airlineChanges, onOpenEditG
         </p>
       </div>
       {list.length === 0 && <p className="text-xs font-karla text-zinc-400 py-4 text-center">No flights entered yet.</p>}
-      {timeWindows(list).map((day) => (
+      {timeGroups(list).map((day) => (
         <section key={day.date} className="space-y-3">
           <h4 className="text-sm font-semibold font-sans text-black">
             {formatDate(day.date)}{' '}
-            <span className="font-normal text-zinc-500">· {plural(day.windows.reduce((n, w) => n + w.headcount, 0), 'guest')}</span>
+            <span className="font-normal text-zinc-500">· {plural(day.groups.reduce((n, g) => n + g.headcount, 0), 'guest')}</span>
           </h4>
-          {day.windows.map((w) => (
-            <div key={w.start ?? 'unknown'} className="rounded-xl bg-zinc-50/70 border border-zinc-200/80 p-2 sm:p-3 space-y-2">
+          {day.groups.map((g) => (
+            <div key={g.start ?? 'unknown'} className="rounded-xl bg-zinc-50/70 border border-zinc-200/80 p-2 sm:p-3 space-y-2">
               <div className="flex justify-between items-baseline px-1">
                 <span className="text-xs font-sans uppercase tracking-wider text-zinc-700">
-                  {w.start && w.end ? formatTimeRange(w.start, w.end === w.start ? null : w.end) : 'Time unknown'}
+                  {g.start && g.end ? formatTimeRange(g.start, g.end === g.start ? null : g.end) : 'Time unknown'}
                 </span>
                 <span className="text-xs font-bold font-sans text-sky-900 bg-sky-100 px-2 py-0.5 rounded-full">
-                  {plural(w.headcount, 'guest')}
+                  {plural(g.headcount, 'guest')}
                 </span>
               </div>
-              {w.flights.map((f) => flightCard(f))}
+              {g.flights.map((f) => flightCard(f))}
             </div>
           ))}
         </section>

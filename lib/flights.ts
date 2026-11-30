@@ -221,10 +221,10 @@ export interface BoardFlight {
 export const caboTime = (f: BoardFlight) =>
   f.direction === 'ARRIVAL' ? { date: f.times.arriveDate ?? f.date, time: f.times.arriveTime } : { date: f.date, time: f.times.departTime }
 
-export const TIME_WINDOW_MINUTES = 45
+export const GROUP_GAP_MINUTES = 45
 
-/** Flights at SJD within TIME_WINDOW_MINUTES of the window's first one; start null holds flights with no known time */
-export interface TimeWindow<T> {
+/** Flights at SJD at most GROUP_GAP_MINUTES apart, from start to end; start null holds flights with no known time */
+export interface TimeGroup<T> {
   start: string | null
   end: string | null
   flights: T[]
@@ -233,8 +233,8 @@ export interface TimeWindow<T> {
 
 const minutes = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5))
 
-/** Flights by Cabo day, then into TIME_WINDOW_MINUTES windows by their SJD time */
-export function timeWindows<T extends BoardFlight>(flights: T[]): { date: string; windows: TimeWindow<T>[] }[] {
+/** Flights by Cabo day, then by SJD time, starting a new group after a gap of more than GROUP_GAP_MINUTES */
+export function timeGroups<T extends BoardFlight>(flights: T[]): { date: string; groups: TimeGroup<T>[] }[] {
   const days = new Map<string, T[]>()
   for (const f of flights) {
     const { date } = caboTime(f)
@@ -243,21 +243,21 @@ export function timeWindows<T extends BoardFlight>(flights: T[]): { date: string
   return [...days]
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([date, list]) => {
-      const windows: Omit<TimeWindow<T>, 'headcount'>[] = []
+      const groups: Omit<TimeGroup<T>, 'headcount'>[] = []
       const timed = list.filter((f) => caboTime(f).time).sort((a, b) => caboTime(a).time!.localeCompare(caboTime(b).time!))
       for (const f of timed) {
         const time = caboTime(f).time!
-        const last = windows.at(-1)
-        if (last && minutes(time) - minutes(last.start!) <= TIME_WINDOW_MINUTES) {
+        const last = groups.at(-1)
+        if (last && minutes(time) - minutes(last.end!) <= GROUP_GAP_MINUTES) {
           last.flights.push(f)
           last.end = time
         } else {
-          windows.push({ start: time, end: time, flights: [f] })
+          groups.push({ start: time, end: time, flights: [f] })
         }
       }
       const unknown = list.filter((f) => !caboTime(f).time)
-      if (unknown.length) windows.push({ start: null, end: null, flights: unknown })
-      return { date, windows: windows.map((w) => ({ ...w, headcount: w.flights.reduce((n, f) => n + f.guests.length, 0) })) }
+      if (unknown.length) groups.push({ start: null, end: null, flights: unknown })
+      return { date, groups: groups.map((g) => ({ ...g, headcount: g.flights.reduce((n, f) => n + f.guests.length, 0) })) }
     })
 }
 
