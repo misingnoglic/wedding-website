@@ -43,7 +43,7 @@ interface AdminPhotosData {
   guests: Array<{ id: string; name: string }>
 }
 
-type AdminTab = 'who' | 'seed' | 'unsure' | 'settings' | 'posts'
+type AdminTab = 'who' | 'seed' | 'pro' | 'unsure' | 'settings' | 'posts'
 
 export default function AdminPhotosClient() {
   const [data, setData] = useState<AdminPhotosData | null>(null)
@@ -53,6 +53,11 @@ export default function AdminPhotosClient() {
   const [selectedGuestByGroup, setSelectedGuestByGroup] = useState<Record<string, string>>({})
   const [seedUploading, setSeedUploading] = useState(false)
   const [seedStatus, setSeedStatus] = useState<string | null>(null)
+  const [proCredit, setProCredit] = useState('Wedding Photographer')
+  const [proEvent, setProEvent] = useState('WEDDING')
+  const [proCaption, setProCaption] = useState('')
+  const [proStatus, setProStatus] = useState<string | null>(null)
+  const [proUploading, setProUploading] = useState(false)
   const [settingsDraft, setSettingsDraft] = useState<AdminPhotosData['settings'] | null>(null)
 
   const refresh = useCallback(async () => {
@@ -156,6 +161,64 @@ export default function AdminPhotosClient() {
     }
   }
 
+  async function handleProImport(e: React.ChangeEvent<HTMLInputElement>) {
+    const files = e.target.files ? Array.from(e.target.files) : []
+    e.target.value = ''
+    if (files.length === 0) return
+
+    setProUploading(true)
+    setProStatus(`Uploading 0 / ${files.length} professional photos...`)
+    try {
+      const uploaded: Array<{ mediaId: string; r2OriginalKey: string; filename: string }> = []
+      for (let i = 0; i < files.length; i++) {
+        const file = files[i]
+        const signRes = await fetch('/api/feed/upload-url', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            filename: file.name,
+            mimeType: file.type || 'image/jpeg',
+            kind: 'photo',
+          }),
+        })
+        if (!signRes.ok) continue
+        const { mediaId, r2Key, uploadUrl } = (await signRes.json()) as {
+          mediaId: string
+          r2Key: string
+          uploadUrl: string
+        }
+        const putRes = await fetch(uploadUrl, {
+          method: 'PUT',
+          headers: { 'Content-Type': file.type || 'image/jpeg' },
+          body: file,
+        })
+        if (putRes.ok) {
+          uploaded.push({ mediaId, r2OriginalKey: r2Key, filename: file.name })
+        }
+        setProStatus(`Uploading ${i + 1} / ${files.length} professional photos...`)
+      }
+
+      if (uploaded.length > 0) {
+        await fetch('/api/admin/photos', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'pro_import',
+            photographerCredit: proCredit,
+            event: proEvent,
+            caption: proCaption,
+            items: uploaded,
+          }),
+        })
+        setProStatus(`Imported ${uploaded.length} professional photos and queued face tagging.`)
+        setProCaption('')
+        await refresh()
+      }
+    } finally {
+      setProUploading(false)
+    }
+  }
+
   if (loading && !data) {
     return <p className="font-karla text-sm text-zinc-500">Loading photo admin...</p>
   }
@@ -180,6 +243,7 @@ export default function AdminPhotosClient() {
             [
               ['who', `Who is this? (${data.unnamedGroups.length})`],
               ['seed', 'Seed faces'],
+              ['pro', 'Pro Album'],
               ['unsure', `Unsure (${data.unsureFaces.length})`],
               ['posts', `Posts & Pinning (${data.posts.length})`],
               ['settings', 'Processing & Settings'],
@@ -324,6 +388,56 @@ export default function AdminPhotosClient() {
             {seedUploading ? 'Uploading...' : '+ Upload seed photos'}
           </label>
           {seedStatus && <p className="font-karla text-sm text-sage">{seedStatus}</p>}
+        </div>
+      )}
+
+      {/* Tab: Pro Album */}
+      {tab === 'pro' && (
+        <div className="bg-white rounded-2xl border border-zinc-200 p-6 space-y-4">
+          <div>
+            <h2 className="font-sans text-xl text-black">Import professional photos (edited JPEGs)</h2>
+            <p className="font-karla text-sm text-zinc-600 mt-1">
+              Uploads untouched full-resolution JPEGs credited to your photographer, tagged as Professional, and run through the face pipeline.
+            </p>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <input
+              type="text"
+              value={proCredit}
+              onChange={(e) => setProCredit(e.target.value)}
+              placeholder="Photographer credit"
+              className="px-3 py-2 rounded-lg border border-zinc-200 font-karla text-sm"
+            />
+            <select
+              value={proEvent}
+              onChange={(e) => setProEvent(e.target.value)}
+              className="px-3 py-2 rounded-lg border border-zinc-200 font-karla text-sm bg-white"
+            >
+              <option value="WEDDING">Wedding Day</option>
+              <option value="WELCOME">Welcome Party</option>
+              <option value="REHEARSAL">Rehearsal Dinner</option>
+              <option value="OTHER">Weekend Moments</option>
+            </select>
+          </div>
+          <input
+            type="text"
+            value={proCaption}
+            onChange={(e) => setProCaption(e.target.value)}
+            placeholder="Optional album note (e.g. Ceremony portraits)"
+            className="w-full px-3 py-2 rounded-lg border border-zinc-200 font-karla text-sm"
+          />
+          <label className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-black text-white text-sm font-karla cursor-pointer hover:bg-zinc-800">
+            <input
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              multiple
+              disabled={proUploading}
+              onChange={handleProImport}
+              className="hidden"
+            />
+            {proUploading ? 'Importing...' : '+ Upload professional JPEGs'}
+          </label>
+          {proStatus && <p className="font-karla text-sm text-sage">{proStatus}</p>}
         </div>
       )}
 
