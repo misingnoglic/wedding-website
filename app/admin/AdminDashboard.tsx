@@ -3,6 +3,7 @@
 import { useState, useMemo, useTransition } from 'react'
 import { isInSeatingPool } from '@/lib/seating'
 import type { InboxThread } from '@/lib/inbox'
+import type { FlightBoard } from '@/lib/flightData'
 import {
   FamilyWithGuests,
   FlatGuest,
@@ -43,6 +44,7 @@ interface AdminDashboardProps {
   initialAuditEvents: AuditEventItem[]
   initialThreads: InboxThread[]
   seating: SeatingData
+  flights: FlightBoard
   initialTab?: TabType
   initialPhone?: string
   currentAdmin: {
@@ -57,6 +59,7 @@ export default function AdminDashboard({
   initialAuditEvents,
   initialThreads,
   seating,
+  flights,
   initialTab,
   initialPhone,
   currentAdmin,
@@ -478,6 +481,8 @@ export default function AdminDashboard({
       {activeTab === 'travel' && (
         <TravelTab
           guests={allGuests}
+          flights={flights}
+          airlineChanges={initialAuditEvents.filter((e) => e.eventType === 'FLIGHT_UPDATED' && e.actorType === 'SYSTEM')}
           onOpenEditGuest={(g) => setEditGuestTarget(g)}
         />
       )}

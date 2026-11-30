@@ -160,6 +160,13 @@ export default function ActivityLogTab({ auditEvents }: ActivityLogTabProps) {
         </span>
       )
     }
+    if (eventType === 'FLIGHT_UPDATED') {
+      return (
+        <span className="px-2.5 py-1 rounded-full text-[11px] font-medium bg-sky-100 text-sky-800 border border-sky-200">
+          ✈ Flight Updated
+        </span>
+      )
+    }
     if (eventType === 'EASTER_EGG') {
       return (
         <span className="px-2.5 py-1 rounded-full text-[11px] font-medium bg-rose-100 text-rose-800 border border-rose-200">

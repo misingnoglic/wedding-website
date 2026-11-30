@@ -1,6 +1,7 @@
 import { Metadata } from 'next'
 import { getAuthenticatedAdmin } from '@/lib/auth'
 import { db } from '@/lib/db'
+import { loadFlightBoard } from '@/lib/flightData'
 import { getInboxThreads } from '@/lib/inbox'
 import { getPhoneKey } from '@/lib/phone'
 import { getPhoneProblems } from '@/lib/sms'
@@ -18,6 +19,8 @@ export const metadata: Metadata = {
 
 export const dynamic = 'force-dynamic'
 export const revalidate = 0
+// Refreshing a flight from the Travel tab waits on FlightAware's rate limit
+export const maxDuration = 60
 
 export default async function AdminPage({ searchParams }: { searchParams: Promise<{ tab?: string; phone?: string }> }) {
   const { tab, phone } = await searchParams
@@ -56,6 +59,7 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
   })
 
   const inboxThreads = await getInboxThreads()
+  const flights = await loadFlightBoard()
 
   const [seatingGroups, linkRows, relationships] = await Promise.all([
     db.seatingGroup.findMany({
@@ -85,6 +89,7 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
         initialAuditEvents={auditEvents}
         initialThreads={inboxThreads}
         seating={seating}
+        flights={flights}
         initialTab={tab === 'messages' || tab === 'seating' ? tab : undefined}
         initialPhone={phone}
       />
