@@ -91,6 +91,7 @@ async function uploadVideoToR2Multipart(file: File): Promise<{
     return (await completeRes.json()) as {
       mediaId: string
       r2Key: string
+      uploadTicket: string
       muxAssetId: string | null
       muxPlaybackId: string | null
     }
@@ -266,7 +267,7 @@ export default function UploadManagerProvider({ children }: { children: React.Re
         }
 
         const seenInBatch = new Set<string>()
-        const toProcessPhotos: File[] = []
+        const toProcessPhotos: Array<{ file: File; hash: string }> = []
         let skippedDuplicates = 0
 
         photoFiles.forEach((file, idx) => {
@@ -275,7 +276,7 @@ export default function UploadManagerProvider({ children }: { children: React.Re
             skippedDuplicates++
           } else {
             seenInBatch.add(h)
-            toProcessPhotos.push(file)
+            toProcessPhotos.push({ file, hash: h })
           }
         })
 
@@ -296,8 +297,13 @@ export default function UploadManagerProvider({ children }: { children: React.Re
 
         // 2. Resize photos SEQUENTIALLY (1 photo at a time) so iOS Safari never OOMs <canvas>
         const prepared: PreparedPhoto[] = []
-        for (const file of toProcessPhotos) {
-          prepared.push(await preparePhotoForUpload(file, { originalQuality: useOriginal }))
+        for (const entry of toProcessPhotos) {
+          prepared.push(
+            await preparePhotoForUpload(entry.file, {
+              originalQuality: useOriginal,
+              precomputedHash: entry.hash,
+            })
+          )
         }
 
         const totalToUpload = prepared.length + videoFiles.length
@@ -317,6 +323,7 @@ export default function UploadManagerProvider({ children }: { children: React.Re
           mediaId: string
           kind: 'photo' | 'video'
           r2OriginalKey?: string | null
+          uploadTicket: string
           muxAssetId?: string | null
           muxPlaybackId?: string | null
           originalFilename: string
@@ -333,6 +340,7 @@ export default function UploadManagerProvider({ children }: { children: React.Re
         let cursor = 0
         let completed = 0
         let failed = 0
+        let lastFailureMessage: string | null = null
 
         const photoWorker = async () => {
           while (true) {
@@ -346,22 +354,26 @@ export default function UploadManagerProvider({ children }: { children: React.Re
                 body: JSON.stringify({
                   filename: item.filename,
                   mimeType: item.mimeType,
+                  fileSizeBytes: item.blob.size,
                   kind: 'photo',
                 }),
               })
               if (!signRes.ok) {
-                throw new Error('Could not get upload URL')
+                const errData = (await signRes.json().catch(() => null)) as { error?: string } | null
+                throw new Error(errData?.error || `Could not get upload URL (${signRes.status})`)
               }
-              const { mediaId, r2Key, uploadUrl } = (await signRes.json()) as {
+              const { mediaId, r2Key, uploadUrl, uploadTicket } = (await signRes.json()) as {
                 mediaId: string
                 r2Key: string
                 uploadUrl: string
+                uploadTicket: string
               }
               await putWithRetry(uploadUrl, item.blob, item.mimeType)
               uploaded[index] = {
                 mediaId,
                 kind: 'photo',
                 r2OriginalKey: r2Key,
+                uploadTicket,
                 originalFilename: item.filename,
                 mimeType: item.mimeType,
                 fileSizeBytes: item.blob.size,
@@ -372,8 +384,11 @@ export default function UploadManagerProvider({ children }: { children: React.Re
                 wasShrunk: item.wasShrunk,
               }
               completed++
-            } catch {
+            } catch (err) {
               failed++
+              if (err instanceof Error && err.message) {
+                lastFailureMessage = err.message
+              }
             }
             setActiveBatch((prev) =>
               prev ? { ...prev, completed, failed } : null
@@ -390,12 +405,13 @@ export default function UploadManagerProvider({ children }: { children: React.Re
         for (let vIdx = 0; vIdx < videoFiles.length; vIdx++) {
           const file = videoFiles[vIdx]
           try {
-            const { mediaId, r2Key, muxAssetId, muxPlaybackId } =
+            const { mediaId, r2Key, uploadTicket, muxAssetId, muxPlaybackId } =
               await uploadVideoToR2Multipart(file)
             uploaded[prepared.length + vIdx] = {
               mediaId,
               kind: 'video',
               r2OriginalKey: r2Key,
+              uploadTicket,
               muxAssetId,
               muxPlaybackId,
               originalFilename: file.name,
@@ -407,15 +423,20 @@ export default function UploadManagerProvider({ children }: { children: React.Re
               wasShrunk: false,
             }
             completed++
-          } catch {
+          } catch (err) {
             failed++
+            if (err instanceof Error && err.message) {
+              lastFailureMessage = err.message
+            }
           }
           setActiveBatch((prev) => (prev ? { ...prev, completed, failed } : null))
         }
 
         const successful = uploaded.filter((u): u is UploadedRecord => u !== null)
         if (successful.length === 0) {
-          throw new Error('Uploads failed. Please check your connection and try again.')
+          throw new Error(
+            lastFailureMessage || 'Uploads failed. Please check your connection and try again.'
+          )
         }
 
         // 4. Save Post & Media rows
@@ -451,7 +472,7 @@ export default function UploadManagerProvider({ children }: { children: React.Re
           completed: successful.length,
           skippedDuplicates,
           failed,
-          error: null,
+          error: failed > 0 ? lastFailureMessage : null,
           createdPostId: postData.postId,
           createdMediaIds: postData.mediaIds,
         })
@@ -500,23 +521,37 @@ function FloatingUploadBanner({
   const pct =
     batch.total > 0 ? Math.min(100, Math.round((batch.completed / batch.total) * 100)) : 0
 
+  const hasPartialFailure = batch.phase === 'done' && batch.failed > 0
+
   return (
-    <div className="fixed bottom-4 left-4 right-4 sm:left-auto sm:right-6 sm:w-96 bg-white/95 backdrop-blur-md border border-zinc-200 shadow-xl rounded-2xl p-4 z-[90]">
+    <div
+      className={`fixed bottom-4 left-4 right-4 sm:left-auto sm:right-6 sm:w-96 bg-white/95 backdrop-blur-md border shadow-xl rounded-2xl p-4 z-[90] ${
+        hasPartialFailure ? 'border-amber-300' : 'border-zinc-200'
+      }`}
+    >
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <p className="font-sans text-sm font-medium text-black">
             {batch.phase === 'preparing' && `Preparing ${batch.total} photo${batch.total === 1 ? '' : 's'}...`}
-            {batch.phase === 'uploading' && `Uploading ${batch.completed} of ${batch.total}...`}
+            {batch.phase === 'uploading' &&
+              `Uploading ${batch.completed} of ${batch.total}...${batch.failed > 0 ? ` (${batch.failed} failed)` : ''}`}
             {batch.phase === 'saving' && 'Posting to feed...'}
             {batch.phase === 'done' &&
               (batch.completed > 0
-                ? `Posted ${batch.completed} photo${batch.completed === 1 ? '' : 's'}${batch.skippedDuplicates > 0 ? ` (${batch.skippedDuplicates} duplicate${batch.skippedDuplicates === 1 ? '' : 's'} skipped)` : ''}`
+                ? hasPartialFailure
+                  ? `Posted ${batch.completed} of ${batch.total} photo${batch.total === 1 ? '' : 's'} (${batch.failed} failed)`
+                  : `Posted ${batch.completed} photo${batch.completed === 1 ? '' : 's'}${batch.skippedDuplicates > 0 ? ` (${batch.skippedDuplicates} duplicate${batch.skippedDuplicates === 1 ? '' : 's'} skipped)` : ''}`
                 : `Skipped ${batch.skippedDuplicates} already-uploaded photo${batch.skippedDuplicates === 1 ? '' : 's'}`)}
             {batch.phase === 'error' && 'Upload interrupted'}
           </p>
           {isBusy && (
             <p className="font-karla text-xs text-zinc-500 mt-0.5">
               Keep this screen open while uploading · Wi-Fi recommended
+            </p>
+          )}
+          {hasPartialFailure && (
+            <p className="font-karla text-xs text-amber-700 mt-0.5">
+              {batch.error || 'Some photos could not be uploaded. Try re-selecting the batch — already-uploaded photos will be skipped.'}
             </p>
           )}
           {batch.phase === 'error' && batch.error && (
