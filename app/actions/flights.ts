@@ -55,6 +55,7 @@ export async function saveFlightAdminTimes(flightId: string, input: AdminTimesIn
     route && `route ${route.origin} → ${route.destination}`,
   ]
   await log(admin.name, `Set times for ${flightLabel(flight)}: ${changes.filter(Boolean).join(', ')}.`)
+  revalidatePath('/itinerary')
   revalidatePath('/admin')
   return {}
 }
@@ -69,6 +70,7 @@ export async function clearFlightAdminTimes(flightId: string): Promise<Result> {
     data: { adminDepartTime: null, adminArriveTime: null, adminArriveDate: null, adminUpdatedAt: null },
   })
   await log(admin.name, `Cleared the admin times for ${flightLabel(flight)}.`)
+  revalidatePath('/itinerary')
   revalidatePath('/admin')
   return {}
 }
@@ -79,6 +81,7 @@ export async function refreshFlightFromAirline(flightId: string): Promise<Result
 
   try {
     const { result, changes } = await refreshFlightAndRecord(flightId, `${admin.name} (Admin)`)
+    revalidatePath('/itinerary')
     revalidatePath('/admin')
     if (result.status === 'ERROR') return { error: result.note || 'The airline lookup failed.' }
     return { message: changes ? `Changed: ${changes}` : 'No change' }
