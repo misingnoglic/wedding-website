@@ -51,6 +51,13 @@ model Guest {
 
   // Additional info
   dietaryRestrictions   String?
+  // Flights: the links are authoritative. The four text fields are still written alongside them
+  // until a later migration drops them, so older readers keep working.
+  arrivalFlightId       String?
+  arrivalFlight         Flight?        @relation("ArrivalFlight", fields: [arrivalFlightId], references: [id], onDelete: SetNull)
+  departureFlightId     String?
+  departureFlight       Flight?        @relation("DepartureFlight", fields: [departureFlightId], references: [id], onDelete: SetNull)
+  flightReports         FlightReport[]
   arrivalFlightNumber   String?
   arrivalDate           String?
   departureFlightNumber String?
@@ -76,6 +83,9 @@ model Guest {
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+
+  @@index([arrivalFlightId])
+  @@index([departureFlightId])
 }
 
 model SmsMessage {
@@ -437,4 +447,67 @@ model AnalyticsEvent {
   @@index([familyId, createdAt])
   @@index([type, createdAt])
   @@index([createdAt])
+}
+
+// ---------------------------------------------------------------------------
+// Flights
+// ---------------------------------------------------------------------------
+
+// One flight leg into or out of Cabo, e.g. "AA 1304 on 2026-12-09, ARRIVAL". Guests link to it with
+// Guest.arrivalFlightId / departureFlightId, set by linkGuestFlights (lib/flightData.ts)
+model Flight {
+  id           String @id @default(cuid())
+  flightNumber String // normalizeFlightNumber output, as the guest typed it: "AA 1304", "BA 4319"
+  date         String // 'YYYY-MM-DD' as the guest entered it: landing date for ARRIVAL, takeoff date for DEPARTURE
+  direction    String // ARRIVAL (into SJD) | DEPARTURE (out of SJD)
+
+  // Route: from the airline data lookup, or typed by the admin when nothing was found
+  origin      String? // IATA, e.g. "DFW"
+  destination String? // IATA, e.g. "SJD"
+
+  // What the airline data says (OAG, else FlightAware). Never typed by a person.
+  apiDepartDate         String? // 'YYYY-MM-DD' local at origin (a day before `date` on red-eyes)
+  apiDepartTime         String? // 'HH:MM' local at origin
+  apiArriveDate         String? // 'YYYY-MM-DD' local at destination
+  apiArriveTime         String? // 'HH:MM' local at destination
+  operatingFlightNumber String? // "AA 1304" when the guest typed the codeshare "BA 4319"
+  apiSource             String? // OAG | FLIGHTAWARE
+  apiStatus             String    @default("PENDING") // PENDING | FOUND | MISMATCH | NOT_FOUND | ERROR
+  apiCrossCheck         String? // AGREES | DISAGREES | NO_DATA | FAILED | SKIPPED: how FlightAware compared with OAG
+  apiNote               String? // e.g. "FlightAware has it landing at 13:15"
+  apiCheckedAt          DateTime?
+  apiRaw                Json? // The chosen leg as the provider returned it, for debugging
+
+  // The admin's times win over everything, and a lookup never touches them
+  adminDepartTime String?
+  adminArriveDate String?
+  adminArriveTime String?
+  adminUpdatedAt  DateTime?
+
+  reports         FlightReport[]
+  arrivalGuests   Guest[]        @relation("ArrivalFlight")
+  departureGuests Guest[]        @relation("DepartureFlight")
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([flightNumber, date, direction])
+  @@index([date, direction])
+}
+
+// One guest saying "these are my times" for a flight. A report that matches the chosen times is a
+// confirmation; one that doesn't is a conflict for the admin (and is what that guest sees)
+model FlightReport {
+  flightId   String
+  flight     Flight   @relation(fields: [flightId], references: [id], onDelete: Cascade)
+  guestId    String
+  guest      Guest    @relation(fields: [guestId], references: [id], onDelete: Cascade)
+  departTime String // 'HH:MM' local at origin
+  arriveDate String? // 'YYYY-MM-DD' only when it isn't the departure date
+  arriveTime String // 'HH:MM' local at destination
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@id([flightId, guestId])
+  @@index([guestId])
 }
