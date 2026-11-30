@@ -66,7 +66,29 @@ prints which one (host and database name, never the password), for example
 3. **Back up production first** before any migration that drops or changes
    columns or tables: create a Neon branch, or note the time so you can use
    point-in-time restore.
-4. **Deploy to production by hand:**
+4. **Deploy to production (automatic on Vercel):**
+
+   Merging to `main` triggers a Vercel production build (`VERCEL_ENV=production`),
+   which runs `prisma migrate deploy` before `next build`. This guarantees
+   pending migrations apply before the new deployment receives traffic, and if a
+   migration fails the build aborts while the previous deployment stays live.
+   Preview builds (`VERCEL_ENV=preview`) and local `npm run build` skip
+   `migrate deploy`.
+
+   **Backward-compatibility (expand-and-contract) rule:** While `next build`
+   runs after `prisma migrate deploy`, the previous production deployment is
+   still serving traffic against the updated schema. Every migration must
+   therefore be backward-compatible with the currently live code:
+
+   - **Safe in one PR:** additive changes (new tables, new nullable or defaulted
+     columns, new indexes).
+   - **Requires two PRs:** destructive or breaking changes (dropping or renaming
+     a column/table still referenced by live code, or tightening a constraint).
+     Deploy code that stops using the old column/table first, then drop or
+     rename it in a follow-up PR.
+
+   You can still inspect or apply migrations manually before merging if you want
+   extra control:
 
    ```bash
    npm run db:status-prod
@@ -75,9 +97,7 @@ prints which one (host and database name, never the password), for example
 
    These run `prisma migrate status` and `prisma migrate deploy` with
    `PRISMA_TARGET=prod`. `migrate deploy` applies only committed migrations that
-   haven't run yet, and never resets anything. It isn't part of `build` or
-   `postinstall`: until after the wedding, production migrations are run by
-   hand.
+   haven't run yet, and never resets anything.
 
 Never use `db push` again.
 
