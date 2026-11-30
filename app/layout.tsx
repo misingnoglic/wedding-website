@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { Suspense } from "react";
 import { Karla } from "next/font/google";
 import localFont from "next/font/local";
 import "./globals.css";
@@ -6,6 +7,7 @@ import Header from "./components/Header";
 import Footer from "./components/Footer";
 import InstallPrompt from "./components/InstallPrompt";
 import VisitTracker from "./components/VisitTracker";
+import AnalyticsTracker from "./components/AnalyticsTracker";
 import ConsoleEasterEgg from "./components/ConsoleEasterEgg";
 import { GoogleAnalytics } from '@next/third-parties/google';
 import { Analytics } from '@vercel/analytics/next';
@@ -81,6 +83,10 @@ export default function RootLayout({
         className={`${karla.variable} ${sweetSans.variable} ${moontime.variable} font-sans flex flex-col min-h-screen bg-zinc-50 text-black`}
       >
         <VisitTracker />
+        {/* useSearchParams needs a Suspense boundary so pages can still prerender */}
+        <Suspense fallback={null}>
+          <AnalyticsTracker />
+        </Suspense>
         <ConsoleEasterEgg />
         <Header />
         <main className="flex-grow flex flex-col items-center w-full">
