@@ -24,6 +24,17 @@ export async function POST(
   }
 
   const { postId } = await context.params
+  const post = await db.post.findFirst({
+    where: {
+      id: postId,
+      ...(session.family.isAdmin ? {} : { hiddenAt: null }),
+    },
+    select: { id: true },
+  })
+  if (!post) {
+    return NextResponse.json({ error: 'Post not found' }, { status: 404 })
+  }
+
   const comment = await db.comment.create({
     data: {
       postId,
