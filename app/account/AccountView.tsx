@@ -4,6 +4,7 @@ import { useState, useActionState, useEffect, useRef } from 'react'
 import Link from 'next/link'
 import { resetPassword, logoutFamily, updateFamilyName } from '@/app/actions/rsvp'
 import PushNotificationManager from '@/app/admin/components/PushNotificationManager'
+import PhotoFeedSettingsCards from './PhotoFeedSettingsCards'
 
 type Guest = {
   id: string
@@ -344,6 +345,9 @@ export default function AccountView({ family }: { family: Family }) {
           </div>
         </div>
       </div>
+
+      {/* Photo Feed & Notifications Settings */}
+      <PhotoFeedSettingsCards />
     </div>
   )
 }

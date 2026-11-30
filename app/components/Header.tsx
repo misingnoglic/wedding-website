@@ -7,12 +7,13 @@ import { usePathname } from "next/navigation";
 import { useInstallState } from "@/lib/installPromptStore";
 
 const links = [
+    { href: "/feed", label: "Photo Feed" },
     { href: "/", label: "Home" },
     { href: "/rsvp", label: "RSVP" },
     { href: "/travel", label: "Travel" },
     { href: "/itinerary", label: "Itinerary" },
     { href: "/faq", label: "FAQ" },
-    { href: "/gallery", label: "Gallery" },
+    { href: "/gallery", label: "Engagement" },
     { href: "/contact", label: "Contact" },
     { href: "/account", label: "Account" },
     { href: "/currency", label: "Currency" },
