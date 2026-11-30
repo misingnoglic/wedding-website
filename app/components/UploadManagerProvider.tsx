@@ -8,8 +8,26 @@ import {
   useRef,
   useState,
 } from 'react'
+import { createUpload } from '@mux/upchunk'
 import { hashFileSha256, preparePhotoForUpload, type PreparedPhoto } from '@/lib/clientResize'
 import type { FeedPostItem } from '@/lib/feedData'
+
+function isVideoFile(file: File): boolean {
+  if (file.type.startsWith('video/')) return true
+  return /\.(mp4|mov|m4v|webm|hevc)$/i.test(file.name)
+}
+
+function uploadVideoViaUpchunk(file: File, endpoint: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const upload = createUpload({
+      endpoint,
+      file,
+      chunkSize: 5120, // 5 MB chunks — resumable on resort Wi-Fi
+    })
+    upload.on('success', () => resolve())
+    upload.on('error', (err) => reject(err.detail ?? new Error('Video upload failed')))
+  })
+}
 
 const ORIGINAL_QUALITY_KEY = 'wedding_original_quality'
 
@@ -143,40 +161,50 @@ export default function UploadManagerProvider({ children }: { children: React.Re
       } catch {}
 
       try {
-        // 1. Fingerprint originals first so duplicates are skipped before any resizing
+        // Separate photos and videos (unlimited-length videos go straight to Mux Direct Upload)
+        const photoFiles: File[] = []
+        const videoFiles: File[] = []
+        for (const f of files) {
+          if (isVideoFile(f)) videoFiles.push(f)
+          else photoFiles.push(f)
+        }
+
+        // 1. Fingerprint photo originals first so duplicates are skipped before any resizing
         const hashes: string[] = []
-        for (const file of files) {
+        for (const file of photoFiles) {
           hashes.push(await hashFileSha256(file))
         }
 
         let existingSet = new Set<string>()
-        try {
-          const dupRes = await fetch('/api/feed/check-duplicates', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ hashes }),
-          })
-          if (dupRes.ok) {
-            const dupData = (await dupRes.json()) as { existingHashes?: string[] }
-            existingSet = new Set(dupData.existingHashes ?? [])
-          }
-        } catch {}
+        if (hashes.length > 0) {
+          try {
+            const dupRes = await fetch('/api/feed/check-duplicates', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ hashes }),
+            })
+            if (dupRes.ok) {
+              const dupData = (await dupRes.json()) as { existingHashes?: string[] }
+              existingSet = new Set(dupData.existingHashes ?? [])
+            }
+          } catch {}
+        }
 
         const seenInBatch = new Set<string>()
-        const toProcess: File[] = []
+        const toProcessPhotos: File[] = []
         let skippedDuplicates = 0
 
-        files.forEach((file, idx) => {
+        photoFiles.forEach((file, idx) => {
           const h = hashes[idx]
           if (existingSet.has(h) || seenInBatch.has(h)) {
             skippedDuplicates++
           } else {
             seenInBatch.add(h)
-            toProcess.push(file)
+            toProcessPhotos.push(file)
           }
         })
 
-        if (toProcess.length === 0) {
+        if (toProcessPhotos.length === 0 && videoFiles.length === 0) {
           setActiveBatch({
             id: batchId,
             phase: 'done',
@@ -191,43 +219,46 @@ export default function UploadManagerProvider({ children }: { children: React.Re
           return
         }
 
-        // 2. Resize SEQUENTIALLY (1 photo at a time) so iOS Safari never OOMs <canvas>
+        // 2. Resize photos SEQUENTIALLY (1 photo at a time) so iOS Safari never OOMs <canvas>
         const prepared: PreparedPhoto[] = []
-        for (const file of toProcess) {
+        for (const file of toProcessPhotos) {
           prepared.push(await preparePhotoForUpload(file, { originalQuality: useOriginal }))
         }
 
+        const totalToUpload = prepared.length + videoFiles.length
         setActiveBatch((prev) =>
           prev
             ? {
                 ...prev,
                 phase: 'uploading',
-                total: prepared.length,
+                total: totalToUpload,
                 skippedDuplicates,
               }
             : null
         )
 
-        // 3. Upload up to 4 blobs in parallel to R2 with retry
+        // 3. Upload photos (4-at-a-time to R2) and videos (resumable UpChunk to Mux)
         interface UploadedRecord {
           mediaId: string
-          r2OriginalKey: string
+          kind: 'photo' | 'video'
+          r2OriginalKey?: string | null
+          muxUploadId?: string | null
           originalFilename: string
           mimeType: string
           fileSizeBytes: number
-          contentHash: string
+          contentHash?: string | null
           takenAt: string | null
           width: number | null
           height: number | null
           wasShrunk: boolean
         }
 
-        const uploaded: Array<UploadedRecord | null> = new Array(prepared.length).fill(null)
+        const uploaded: Array<UploadedRecord | null> = new Array(totalToUpload).fill(null)
         let cursor = 0
         let completed = 0
         let failed = 0
 
-        const worker = async () => {
+        const photoWorker = async () => {
           while (true) {
             const index = cursor++
             if (index >= prepared.length) break
@@ -253,6 +284,7 @@ export default function UploadManagerProvider({ children }: { children: React.Re
               await putWithRetry(uploadUrl, item.blob, item.mimeType)
               uploaded[index] = {
                 mediaId,
+                kind: 'photo',
                 r2OriginalKey: r2Key,
                 originalFilename: item.filename,
                 mimeType: item.mimeType,
@@ -273,8 +305,41 @@ export default function UploadManagerProvider({ children }: { children: React.Re
           }
         }
 
-        const concurrency = Math.min(4, prepared.length)
-        await Promise.all(Array.from({ length: concurrency }, () => worker()))
+        if (prepared.length > 0) {
+          const concurrency = Math.min(4, prepared.length)
+          await Promise.all(Array.from({ length: concurrency }, () => photoWorker()))
+        }
+
+        // Upload videos sequentially via Mux Direct Upload (UpChunk handles chunked retries)
+        for (let vIdx = 0; vIdx < videoFiles.length; vIdx++) {
+          const file = videoFiles[vIdx]
+          try {
+            const res = await fetch('/api/feed/video-upload-url', { method: 'POST' })
+            if (!res.ok) throw new Error('Could not start video upload')
+            const { mediaId, muxUploadId, uploadUrl } = (await res.json()) as {
+              mediaId: string
+              muxUploadId: string
+              uploadUrl: string
+            }
+            await uploadVideoViaUpchunk(file, uploadUrl)
+            uploaded[prepared.length + vIdx] = {
+              mediaId,
+              kind: 'video',
+              muxUploadId,
+              originalFilename: file.name,
+              mimeType: file.type || 'video/mp4',
+              fileSizeBytes: file.size,
+              takenAt: file.lastModified ? new Date(file.lastModified).toISOString() : null,
+              width: null,
+              height: null,
+              wasShrunk: false,
+            }
+            completed++
+          } catch {
+            failed++
+          }
+          setActiveBatch((prev) => (prev ? { ...prev, completed, failed } : null))
+        }
 
         const successful = uploaded.filter((u): u is UploadedRecord => u !== null)
         if (successful.length === 0) {

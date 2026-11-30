@@ -332,16 +332,16 @@ export default function FeedClient({
       >
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
-            <h2 className="font-sans text-lg text-black">Share photos</h2>
+            <h2 className="font-sans text-lg text-black">Share photos &amp; videos</h2>
             <p className="font-karla text-xs text-zinc-500 mt-0.5">
-              Pick a whole batch at once — caption and tags are optional.
+              Pick a whole batch at once — unlimited video length, caption and tags optional.
             </p>
           </div>
           <div>
             <input
               ref={fileInputRef}
               type="file"
-              accept="image/*"
+              accept="image/*,video/*"
               multiple
               onChange={handleFileChange}
               className="hidden"
@@ -352,7 +352,7 @@ export default function FeedClient({
               disabled={isUploading}
               className="w-full sm:w-auto px-5 py-2.5 bg-black text-white rounded-lg font-karla text-sm font-medium hover:bg-zinc-800 transition-colors cursor-pointer disabled:opacity-50"
             >
-              + Pick photos
+              + Pick photos &amp; videos
             </button>
           </div>
         </div>

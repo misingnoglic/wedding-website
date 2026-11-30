@@ -46,7 +46,9 @@ export async function GET(req: Request) {
 
 interface IncomingMediaItem {
   mediaId: string
-  r2OriginalKey: string
+  kind?: 'photo' | 'video'
+  r2OriginalKey?: string | null
+  muxUploadId?: string | null
   originalFilename?: string | null
   mimeType?: string | null
   fileSizeBytes?: number | null
@@ -100,28 +102,36 @@ export async function POST(req: Request) {
       caption,
       event,
       media: {
-        create: rawMedia.map((m, idx) => ({
-          id: m.mediaId,
-          kind: 'photo',
-          r2OriginalKey: m.r2OriginalKey,
-          originalFilename: m.originalFilename ?? null,
-          mimeType: m.mimeType ?? 'image/jpeg',
-          fileSizeBytes: typeof m.fileSizeBytes === 'number' ? m.fileSizeBytes : null,
-          contentHash: m.contentHash ?? null,
-          takenAt: m.takenAt ? new Date(m.takenAt) : null,
-          width: typeof m.width === 'number' ? m.width : null,
-          height: typeof m.height === 'number' ? m.height : null,
-          wasShrunk: Boolean(m.wasShrunk),
-          faceStatus: 'waiting',
-          sortOrder: idx,
-        })),
+        create: rawMedia.map((m, idx) => {
+          const kind = m.kind === 'video' ? 'video' : 'photo'
+          return {
+            id: m.mediaId,
+            kind,
+            r2OriginalKey: m.r2OriginalKey ?? null,
+            muxUploadId: m.muxUploadId ?? null,
+            muxStatus: kind === 'video' ? 'waiting' : null,
+            originalFilename: m.originalFilename ?? null,
+            mimeType: m.mimeType ?? (kind === 'video' ? 'video/mp4' : 'image/jpeg'),
+            fileSizeBytes: typeof m.fileSizeBytes === 'number' ? m.fileSizeBytes : null,
+            contentHash: m.contentHash ?? null,
+            takenAt: m.takenAt ? new Date(m.takenAt) : null,
+            width: typeof m.width === 'number' ? m.width : null,
+            height: typeof m.height === 'number' ? m.height : null,
+            wasShrunk: Boolean(m.wasShrunk),
+            faceStatus: kind === 'video' ? 'skipped' : 'waiting',
+            sortOrder: idx,
+          }
+        }),
       },
     },
-    select: { id: true, media: { select: { id: true } } },
+    select: { id: true, media: { select: { id: true, kind: true } } },
   })
 
+  const photoMediaIds = post.media.filter((m) => m.kind === 'photo').map((m) => m.id)
+  if (photoMediaIds.length > 0) {
+    after(() => enqueueFaceJobs(photoMediaIds))
+  }
   const mediaIds = post.media.map((m) => m.id)
-  after(() => enqueueFaceJobs(mediaIds))
 
   const { posts } = await loadFeedPosts({
     viewerFamilyId: session.family.id,

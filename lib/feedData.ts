@@ -1,5 +1,6 @@
 import { db } from '@/lib/db'
 import { signR2ViewUrl } from '@/lib/r2'
+import { signMuxToken } from '@/lib/mux'
 
 export interface FeedTagItem {
   id: string
@@ -29,6 +30,8 @@ export interface FeedMediaItem {
   displayUrl: string | null
   fullUrl: string | null
   muxPlaybackId: string | null
+  muxPlaybackToken: string | null
+  muxThumbToken: string | null
   muxStatus: string | null
   takenAt: string | null
   width: number | null
@@ -254,13 +257,26 @@ export async function loadFeedPosts(options: FeedFilterOptions): Promise<{
               signOptionalUrl(displayKey),
               signOptionalUrl(fullKey, m.originalFilename ?? `wedding-${m.id}.jpg`),
             ])
+            const muxPlaybackToken = m.muxPlaybackId
+              ? signMuxToken(m.muxPlaybackId, 'v')
+              : null
+            const muxThumbToken = m.muxPlaybackId
+              ? signMuxToken(m.muxPlaybackId, 't')
+              : null
+            const videoPosterUrl =
+              m.kind === 'video' && m.muxPlaybackId
+                ? `https://image.mux.com/${m.muxPlaybackId}/thumbnail.jpg?width=640${muxThumbToken ? `&token=${muxThumbToken}` : ''}`
+                : null
+
             return {
               id: m.id,
               kind: m.kind,
-              thumbUrl,
-              displayUrl,
+              thumbUrl: thumbUrl ?? videoPosterUrl,
+              displayUrl: displayUrl ?? videoPosterUrl,
               fullUrl,
               muxPlaybackId: m.muxPlaybackId,
+              muxPlaybackToken,
+              muxThumbToken,
               muxStatus: m.muxStatus,
               takenAt: m.takenAt ? m.takenAt.toISOString() : null,
               width: m.width,
