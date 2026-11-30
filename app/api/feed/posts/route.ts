@@ -48,7 +48,8 @@ interface IncomingMediaItem {
   mediaId: string
   kind?: 'photo' | 'video'
   r2OriginalKey?: string | null
-  muxUploadId?: string | null
+  muxAssetId?: string | null
+  muxPlaybackId?: string | null
   originalFilename?: string | null
   mimeType?: string | null
   fileSizeBytes?: number | null
@@ -108,8 +109,9 @@ export async function POST(req: Request) {
             id: m.mediaId,
             kind,
             r2OriginalKey: m.r2OriginalKey ?? null,
-            muxUploadId: m.muxUploadId ?? null,
-            muxStatus: kind === 'video' ? 'waiting' : null,
+            muxAssetId: m.muxAssetId ?? null,
+            muxPlaybackId: m.muxPlaybackId ?? null,
+            muxStatus: kind === 'video' ? 'preparing' : null,
             originalFilename: m.originalFilename ?? null,
             mimeType: m.mimeType ?? (kind === 'video' ? 'video/mp4' : 'image/jpeg'),
             fileSizeBytes: typeof m.fileSizeBytes === 'number' ? m.fileSizeBytes : null,

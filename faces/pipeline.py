@@ -3,7 +3,8 @@
 Reads originals from Cloudflare R2, converts HEIC / orients upright, writes
 full.jpg (GPS stripped), display.jpg (2048 px), and thumb.jpg (480 px) back to R2,
 detects faces with YuNet, embeds with Flip-TTA 8-bit AuraFace, and groups/auto-tags
-inside a Neon PgBouncer-safe pg_advisory_xact_lock transaction.
+using O(top-10) pgvector centroid lookups inside a Neon PgBouncer-safe
+pg_advisory_xact_lock transaction.
 """
 from __future__ import annotations
 
@@ -31,9 +32,8 @@ from grouping import (
     GroupState,
     GroupingParams,
     assess_face_quality,
-    assign_face_to_group,
     combine_flip_tta,
-    decide_tag_for_face,
+    cosine_distance,
     l2_normalize,
     regroup_all_faces,
 )
@@ -148,47 +148,112 @@ def _load_settings(cur) -> GroupingParams:
     )
 
 
-def _load_groups(cur) -> dict[str, GroupState]:
-    groups: dict[str, GroupState] = {}
-    for gid, guest_id, kind in cur.execute(
-        """SELECT id, "guestId", kind FROM "FaceGroup" """
-    ).fetchall():
-        groups[gid] = GroupState(group_id=gid, guest_id=guest_id, kind=kind)
-
-    for fid, mid, gid, quality, emb_raw, is_locked in cur.execute(
-        """SELECT id, "mediaId", "groupId", "qualityScore", embedding::text, "isLocked"
+def _refresh_group_centroid(cur, group_id: str) -> None:
+    """Recompute a single FaceGroup's quality-weighted centroid and faceCount."""
+    rows = cur.execute(
+        """SELECT embedding::text, "qualityScore"
            FROM "Face"
-           WHERE "groupId" IS NOT NULL AND embedding IS NOT NULL AND "modelName" = %s""",
-        (MODEL_NAME,),
-    ).fetchall():
-        grp = groups.get(gid)
-        if grp is None:
-            continue
-        emb = l2_normalize(_from_pgvec(emb_raw))
-        grp.face_ids.append(fid)
-        grp.media_ids.add(mid)
-        grp.embeddings.append(emb)
-        grp.weights.append(max(0.2, float(quality)))
+           WHERE "groupId" = %s AND embedding IS NOT NULL AND "modelName" = %s""",
+        (group_id, MODEL_NAME),
+    ).fetchall()
+    if not rows:
+        cur.execute(
+            """UPDATE "FaceGroup" SET "faceCount" = 0, centroid = NULL, "updatedAt" = now() WHERE id = %s""",
+            (group_id,),
+        )
+        return
 
-    # Load confirmed faces (from confirmed tags, profile pics, and seed photos)
-    for gid, mid, emb_raw in cur.execute(
-        """SELECT f."groupId", f."mediaId", f.embedding::text
-           FROM "Face" f
-           JOIN "Media" m ON m.id = f."mediaId"
-           LEFT JOIN "Tag" t ON t."faceId" = f.id AND t.source = 'confirmed'
-           WHERE f."groupId" IS NOT NULL
-             AND f.embedding IS NOT NULL
-             AND f."modelName" = %s
-             AND (t.id IS NOT NULL OR m.kind IN ('seed', 'profile'))""",
-        (MODEL_NAME,),
-    ).fetchall():
-        grp = groups.get(gid)
-        if grp is None:
-            continue
-        grp.confirmed_media_ids.add(mid)
-        grp.confirmed_embeddings.append(l2_normalize(_from_pgvec(emb_raw)))
+    embs = [l2_normalize(_from_pgvec(r[0])) for r in rows]
+    weights = np.asarray([max(0.2, float(r[1])) for r in rows], dtype=np.float32)[:, None]
+    centroid = l2_normalize((np.stack(embs, axis=0) * weights).sum(axis=0))
 
-    return groups
+    cur.execute(
+        """UPDATE "FaceGroup"
+           SET "faceCount" = %s, centroid = %s::vector, "updatedAt" = now()
+           WHERE id = %s""",
+        (len(rows), _to_pgvec(centroid), group_id),
+    )
+
+
+def _find_best_group_pgvector(
+    cur,
+    emb: np.ndarray,
+    vec_str: str,
+    state: str,
+    used_group_ids: set[str],
+    params: GroupingParams,
+) -> str | None:
+    """Find the closest valid FaceGroup via pgvector top-10 search + complete-link guard.
+
+    Only queries the top 10 nearest FaceGroup centroids in Postgres (fast even at 10,000+ faces),
+    and fetches member embeddings only for the few candidates within the cutoff.
+    """
+    cutoff = params.grouping_cutoff if state == "grouped" else params.unsure_join_cutoff
+    candidates = cur.execute(
+        """SELECT id, centroid <=> %s::vector AS dist
+           FROM "FaceGroup"
+           WHERE kind = 'person' AND centroid IS NOT NULL
+           ORDER BY centroid <=> %s::vector
+           LIMIT 10""",
+        (vec_str, vec_str),
+    ).fetchall()
+
+    for gid, dist in candidates:
+        if float(dist) >= cutoff:
+            break
+        if gid in used_group_ids:
+            continue
+
+        # Complete-linkage guard: check max distance against members of this single candidate group
+        max_row = cur.execute(
+            """SELECT max(embedding <=> %s::vector)
+               FROM "Face"
+               WHERE "groupId" = %s AND embedding IS NOT NULL AND "modelName" = %s""",
+            (vec_str, gid, MODEL_NAME),
+        ).fetchone()
+        max_d = float(max_row[0]) if max_row and max_row[0] is not None else 0.0
+        if max_d > params.complete_link_guard:
+            continue
+
+        return gid
+
+    return None
+
+
+def _decide_auto_tag_pgvector(
+    cur,
+    vec_str: str,
+    existing_guest_ids: set[str],
+    params: GroupingParams,
+) -> str | None:
+    """Query top 5 named FaceGroups via pgvector and apply auto-tag cutoff + 2nd-best margin."""
+    rows = cur.execute(
+        """SELECT "guestId", "confirmedCount",
+                  COALESCE("confirmedCentroid", centroid) <=> %s::vector AS dist
+           FROM "FaceGroup"
+           WHERE kind = 'person'
+             AND "guestId" IS NOT NULL
+             AND COALESCE("confirmedCentroid", centroid) IS NOT NULL
+           ORDER BY COALESCE("confirmedCentroid", centroid) <=> %s::vector
+           LIMIT 5""",
+        (vec_str, vec_str),
+    ).fetchall()
+
+    eligible = [(gid, int(conf), float(dist)) for gid, conf, dist in rows if gid not in existing_guest_ids]
+    if not eligible:
+        return None
+
+    best_guest, best_conf, best_dist = eligible[0]
+    second_dist = eligible[1][2] if len(eligible) > 1 else 2.0
+    margin = second_dist - best_dist
+
+    if (
+        best_conf >= params.confirmations_needed
+        and best_dist < params.auto_tag_cutoff
+        and margin >= params.second_best_margin
+    ):
+        return best_guest
+    return None
 
 
 def process_media(media_id: str) -> dict:
@@ -246,7 +311,7 @@ def process_media(media_id: str) -> dict:
             _, dets = detector.detect(small)
         dets = [] if dets is None else dets
 
-        # 4. Align, score quality, and embed with Flip-TTA
+        # 4. Align, score quality, and embed with Flip-TTA (runs outside the DB lock!)
         extracted = []
         for f in dets:
             box = f[:4] / scale
@@ -272,7 +337,7 @@ def process_media(media_id: str) -> dict:
             norm_lm = [[float(p[0]) / w, float(p[1]) / h] for p in lm]
             extracted.append((norm_box, norm_lm, det_score, quality, reason, state, emb))
 
-        # 5. Group & auto-tag behind transaction-scoped pg_advisory_xact_lock (Neon PgBouncer safe!)
+        # 5. Group & auto-tag via O(top-10) pgvector centroid lookups under pg_advisory_xact_lock
         auto_tagged = 0
         with _db() as conn:
             with conn.cursor() as cur:
@@ -284,8 +349,15 @@ def process_media(media_id: str) -> dict:
                     """DELETE FROM "Face" WHERE "mediaId" = %s AND "isLocked" = false""",
                     (media_id,),
                 )
-                groups = _load_groups(cur)
 
+                # Groups already present in this photo (locked faces or prior faces in this loop)
+                used_group_ids = {
+                    r[0]
+                    for r in cur.execute(
+                        """SELECT "groupId" FROM "Face" WHERE "mediaId" = %s AND "groupId" IS NOT NULL""",
+                        (media_id,),
+                    ).fetchall()
+                }
                 existing_guest_ids = {
                     r[0]
                     for r in cur.execute(
@@ -302,26 +374,19 @@ def process_media(media_id: str) -> dict:
                     assigned_gid = None
 
                     if emb is not None and state != "dismissed":
-                        rec = FaceRecord(
-                            face_id=face_id,
-                            media_id=media_id,
-                            embedding=emb,
-                            state=state,
-                            quality=quality,
+                        vec_str = _to_pgvec(emb)
+                        assigned_gid = _find_best_group_pgvector(
+                            cur, emb, vec_str, state, used_group_ids, params
                         )
 
-                        def _create_group_id() -> str:
-                            new_gid = _new_id("fg")
+                        if assigned_gid is None and state == "grouped":
+                            assigned_gid = _new_id("fg")
                             cur.execute(
-                                """INSERT INTO "FaceGroup" (id, kind, "faceCount", "confirmedCount", "createdAt", "updatedAt")
-                                   VALUES (%s, 'person', 0, 0, now(), now())""",
-                                (new_gid,),
+                                """INSERT INTO "FaceGroup"
+                                   (id, kind, "faceCount", "confirmedCount", centroid, "createdAt", "updatedAt")
+                                   VALUES (%s, 'person', 1, 0, %s::vector, now(), now())""",
+                                (assigned_gid, vec_str),
                             )
-                            return new_gid
-
-                        assigned_gid, _ = assign_face_to_group(
-                            rec, groups, params=params, new_group_id_fn=_create_group_id
-                        )
 
                         cur.execute(
                             """INSERT INTO "Face"
@@ -341,33 +406,30 @@ def process_media(media_id: str) -> dict:
                                 quality,
                                 reason,
                                 MODEL_NAME,
-                                _to_pgvec(emb),
+                                vec_str,
                                 assigned_gid,
                                 state,
                             ),
                         )
 
                         if assigned_gid:
-                            cur.execute(
-                                """UPDATE "FaceGroup"
-                                   SET "faceCount" = (SELECT count(*) FROM "Face" WHERE "groupId" = %s),
-                                       "updatedAt" = now()
-                                   WHERE id = %s""",
-                                (assigned_gid, assigned_gid),
-                            )
+                            used_group_ids.add(assigned_gid)
+                            _refresh_group_centroid(cur, assigned_gid)
 
                         # Auto-tag photos (never auto-tag seed/profile media)
                         if kind == "photo":
-                            decision = decide_tag_for_face(rec, groups, existing_guest_ids, params)
-                            if decision.action == "auto_tag" and decision.guest_id:
+                            matched_guest = _decide_auto_tag_pgvector(
+                                cur, vec_str, existing_guest_ids, params
+                            )
+                            if matched_guest:
                                 tag_id = _new_id("tag")
                                 cur.execute(
                                     """INSERT INTO "Tag" (id, "mediaId", "guestId", "faceId", source, "createdAt")
                                        VALUES (%s, %s, %s, %s, 'auto', now())
                                        ON CONFLICT ("mediaId", "guestId") DO NOTHING""",
-                                    (tag_id, media_id, decision.guest_id, face_id),
+                                    (tag_id, media_id, matched_guest, face_id),
                                 )
-                                existing_guest_ids.add(decision.guest_id)
+                                existing_guest_ids.add(matched_guest)
                                 auto_tagged += 1
                     else:
                         cur.execute(
@@ -427,18 +489,18 @@ def process_media(media_id: str) -> dict:
 
 
 def regroup_all() -> dict:
-    """Nightly global regrouping preserving all locked/confirmed admin & guest decisions."""
+    """Nightly global regrouping preserving all locked/confirmed admin & guest decisions,
+    and refreshing every FaceGroup's pgvector centroid & confirmedCentroid.
+    """
     with _db() as conn:
         with conn.cursor() as cur:
             cur.execute("SELECT pg_advisory_xact_lock(%s)", (GROUPING_LOCK_KEY,))
             params = _load_settings(cur)
 
-            # Load declines
             declines_by_face: dict[str, set[str]] = {}
             for fid, gid in cur.execute("""SELECT "faceId", "guestId" FROM "FaceDecline" """).fetchall():
                 declines_by_face.setdefault(fid, set()).add(gid)
 
-            # Load locked groups (named or non-person or containing locked faces)
             locked_groups: dict[str, GroupState] = {}
             for gid, guest_id, kind in cur.execute(
                 """SELECT id, "guestId", kind FROM "FaceGroup"
@@ -476,18 +538,32 @@ def regroup_all() -> dict:
 
             new_groups = regroup_all_faces(all_faces, locked_groups, params=params)
 
-            # Create any newly formed unnamed groups and update Face.groupId
             existing_ids = set(locked_groups.keys())
             id_map: dict[str, str] = {}
             for gid, grp in new_groups.items():
+                c = grp.centroid()
+                cc = grp.confirmed_centroid()
+                c_vec = _to_pgvec(c) if c is not None else None
+                cc_vec = _to_pgvec(cc) if cc is not None else None
                 if gid in existing_ids:
                     id_map[gid] = gid
+                    cur.execute(
+                        """UPDATE "FaceGroup"
+                           SET "faceCount" = %s,
+                               "confirmedCount" = %s,
+                               centroid = %s::vector,
+                               "confirmedCentroid" = %s::vector,
+                               "updatedAt" = now()
+                           WHERE id = %s""",
+                        (len(grp.face_ids), len(grp.confirmed_media_ids), c_vec, cc_vec, gid),
+                    )
                 else:
                     real_id = _new_id("fg")
                     cur.execute(
-                        """INSERT INTO "FaceGroup" (id, kind, "faceCount", "confirmedCount", "createdAt", "updatedAt")
-                           VALUES (%s, 'person', %s, 0, now(), now())""",
-                        (real_id, len(grp.face_ids)),
+                        """INSERT INTO "FaceGroup"
+                           (id, kind, "faceCount", "confirmedCount", centroid, "confirmedCentroid", "createdAt", "updatedAt")
+                           VALUES (%s, 'person', %s, 0, %s::vector, NULL, now(), now())""",
+                        (real_id, len(grp.face_ids), c_vec),
                     )
                     id_map[gid] = real_id
 
@@ -500,16 +576,10 @@ def regroup_all() -> dict:
                     (target_gid, face.face_id),
                 )
 
-            # Prune empty unnamed person groups & refresh counts
             cur.execute(
                 """DELETE FROM "FaceGroup" fg
                    WHERE fg."guestId" IS NULL AND fg.kind = 'person'
                      AND NOT EXISTS (SELECT 1 FROM "Face" f WHERE f."groupId" = fg.id)"""
-            )
-            cur.execute(
-                """UPDATE "FaceGroup" fg
-                   SET "faceCount" = (SELECT count(*) FROM "Face" f WHERE f."groupId" = fg.id),
-                       "updatedAt" = now()"""
             )
         conn.commit()
     return {"regroupedFaces": len(all_faces), "groups": len(new_groups)}

@@ -1,0 +1,55 @@
+import { NextResponse } from 'next/server'
+import { getOptionalSessionIdentity } from '@/lib/auth'
+import {
+  abortR2MultipartUpload,
+  completeR2MultipartUpload,
+  signR2ViewUrl,
+} from '@/lib/r2'
+import { createMuxAssetFromR2Url } from '@/lib/mux'
+
+export async function POST(req: Request) {
+  const session = await getOptionalSessionIdentity()
+  if (!session) {
+    return NextResponse.json({ error: 'Not authenticated' }, { status: 401 })
+  }
+
+  const body = (await req.json().catch(() => null)) as {
+    mediaId?: string
+    r2Key?: string
+    uploadId?: string
+    abort?: boolean
+    parts?: Array<{ PartNumber: number; ETag: string }>
+  } | null
+
+  if (!body?.r2Key || !body.r2Key.startsWith('media/v_') || !body.uploadId) {
+    return NextResponse.json({ error: 'Invalid multipart completion payload' }, { status: 400 })
+  }
+
+  if (body.abort) {
+    await abortR2MultipartUpload(body.r2Key, body.uploadId).catch(() => {})
+    return NextResponse.json({ aborted: true })
+  }
+
+  if (!body.mediaId || !Array.isArray(body.parts) || body.parts.length === 0) {
+    return NextResponse.json({ error: 'Missing mediaId or parts' }, { status: 400 })
+  }
+
+  try {
+    await completeR2MultipartUpload(body.r2Key, body.uploadId, body.parts)
+    const signedR2Url = await signR2ViewUrl(body.r2Key)
+    const { muxAssetId, muxPlaybackId } = await createMuxAssetFromR2Url({
+      inputUrl: signedR2Url,
+      passthrough: body.mediaId,
+    })
+
+    return NextResponse.json({
+      mediaId: body.mediaId,
+      r2Key: body.r2Key,
+      muxAssetId,
+      muxPlaybackId,
+    })
+  } catch (error) {
+    console.error('Failed to complete video upload / ingest into Mux:', error)
+    return NextResponse.json({ error: 'Failed to finalize video upload.' }, { status: 500 })
+  }
+}
