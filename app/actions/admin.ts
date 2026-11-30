@@ -5,7 +5,7 @@ import { revalidatePath } from 'next/cache'
 import { redirect } from 'next/navigation'
 import { after } from 'next/server'
 import { db } from '@/lib/db'
-import { getAuthenticatedAdmin } from '@/lib/auth'
+import { createSession, getAuthenticatedAdmin } from '@/lib/auth'
 import { logAuditEvent } from '@/lib/audit'
 import { linkGuestFlights, lookUpFlightsAfterResponse } from '@/lib/flightData'
 import { IMPERSONATION_COOKIE } from '@/lib/analytics'
@@ -586,17 +586,11 @@ export async function impersonateFamilyAdmin(formDataOrFamilyId: FormData | stri
     return { error: 'Target family not found.' }
   }
 
-  // Set session cookie to target family
-  const cookieStore = await cookies()
-  cookieStore.set('rsvp_family_id', targetFamily.id, {
-    httpOnly: true,
-    secure: process.env.NODE_ENV === 'production',
-    sameSite: 'lax',
-    maxAge: 60 * 60 * 24 * 365,
-    path: '/',
-  })
+  // Create an impersonation session for the target family
+  await createSession(targetFamily.id, { impersonatedByFamilyId: admin.id })
 
   // Flag this device as an admin's, so pages viewed while impersonating don't count as the family's
+  const cookieStore = await cookies()
   cookieStore.set(IMPERSONATION_COOKIE, admin.id, {
     httpOnly: true,
     secure: process.env.NODE_ENV === 'production',

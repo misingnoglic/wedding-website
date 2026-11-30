@@ -1,13 +1,13 @@
 'use server'
 
-import { cookies } from 'next/headers'
 import { db } from '@/lib/db'
 import { logAuditEvent } from '@/lib/audit'
+import { getOptionalSessionIdentity } from '@/lib/auth'
 
 export async function recordProposalEasterEgg(targetName?: string) {
   try {
-    const cookieStore = await cookies()
-    const familyId = cookieStore.get('rsvp_family_id')?.value
+    const session = await getOptionalSessionIdentity()
+    const familyId = session?.familyId
 
     let family = null
     if (familyId) {
@@ -44,8 +44,8 @@ export async function recordProposalEasterEgg(targetName?: string) {
 
 export async function recordSqlInjectionEasterEgg(sqlInput: string, fieldName?: string) {
   try {
-    const cookieStore = await cookies()
-    const familyId = cookieStore.get('rsvp_family_id')?.value
+    const session = await getOptionalSessionIdentity()
+    const familyId = session?.familyId
 
     let family = null
     if (familyId) {
