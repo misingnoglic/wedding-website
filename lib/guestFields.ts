@@ -69,9 +69,10 @@ export function normalizeFlightNumber(val: unknown): string | null {
     }
   }
 
-  // Airline code (two letters, or a letter and a digit) + number
-  const match = flight.match(/^([A-Z]{2,3}|[A-Z][0-9]|[0-9][A-Z])\s*(\d+)$/i)
-  flight = match ? `${match[1].toUpperCase()} ${match[2]}` : flight.replace(/\s+/g, ' ')
+  // Airline code (two letters, or a letter and a digit) + number, ignoring stray spaces and dashes
+  // ("B 6938", "AA-1304") and leading zeros, so every spelling of a flight groups together
+  const match = flight.replace(/[\s-]+/g, '').match(/^([A-Z]{2,3}|[A-Z][0-9]|[0-9][A-Z])(\d+)$/)
+  flight = match ? `${match[1]} ${Number(match[2])}` : flight.replace(/\s+/g, ' ')
 
   return flight === '' ? null : flight
 }
