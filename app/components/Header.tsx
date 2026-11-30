@@ -4,6 +4,7 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { usePathname } from "next/navigation";
+import { useInstallState } from "@/lib/installPromptStore";
 
 const links = [
     { href: "/", label: "Home" },
@@ -60,7 +61,13 @@ export default function Header() {
         };
     }, [pathname]);
 
-    const navLinks = isAdmin ? [...links, { href: "/admin", label: "Admin" }] : links;
+    const { isStandalone } = useInstallState();
+
+    const navLinks = [
+        ...links,
+        ...(!isStandalone ? [{ href: "/install", label: "Install App" }] : []),
+        ...(isAdmin ? [{ href: "/admin", label: "Admin" }] : []),
+    ];
 
     return (
         <header className="w-full bg-white/90 backdrop-blur-sm border-b border-zinc-200 relative z-50">
@@ -84,12 +91,12 @@ export default function Header() {
                 </div>
 
                 {/* Desktop Navigation */}
-                <nav className="hidden md:flex justify-center space-x-8 pb-6">
+                <nav className="hidden md:flex justify-center space-x-5 lg:space-x-6 pb-6">
                     {navLinks.map((link) => (
                         <Link
                             key={link.href}
                             href={link.href}
-                            className={`text-sm tracking-widest uppercase transition-colors duration-200 ${pathname === link.href
+                            className={`text-sm tracking-widest uppercase whitespace-nowrap transition-colors duration-200 ${pathname === link.href
                                 ? "text-sage border-b-2 border-sage pb-1"
                                 : "text-zinc-600 hover:text-black"
                                 }`}
