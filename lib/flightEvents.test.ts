@@ -26,6 +26,7 @@ const flight = (over: Partial<ViewerFlight> = {}): ViewerFlight => ({
 
 const report = (guestId: string, departTime: string, arriveTime: string, arriveDate: string | null = null) => ({
   guestId,
+  familyId: ['amy', 'ben'].includes(guestId) ? 'ours' : guestId,
   departTime,
   arriveDate,
   arriveTime,

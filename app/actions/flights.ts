@@ -4,7 +4,7 @@ import { revalidatePath } from 'next/cache'
 import { db } from '@/lib/db'
 import { getAuthenticatedAdmin, getOptionalAuthenticatedFamily } from '@/lib/auth'
 import { logAuditEvent } from '@/lib/audit'
-import { refreshFlightAndRecord } from '@/lib/flightData'
+import { refreshFlightAndRecord, reportsWithFamily, toReportRecord } from '@/lib/flightData'
 import { addDays, CABO_AIRPORT } from '@/lib/flightLookup'
 import { departDateOf, flightLabel, resolveFlightTimes, sameFlightTimes } from '@/lib/flights'
 import { isValidDate, isValidTime } from '@/lib/itinerary'
@@ -100,7 +100,7 @@ export async function reportFlightTimes(flightId: string, input: ReportTimesInpu
   const family = await getOptionalAuthenticatedFamily()
   if (!family) return { error: 'Please log in again.' }
 
-  const flight = await db.flight.findUnique({ where: { id: flightId }, include: { reports: true } })
+  const flight = await db.flight.findUnique({ where: { id: flightId }, include: { reports: reportsWithFamily } })
   const column = flight?.direction === 'ARRIVAL' ? 'arrivalFlightId' : 'departureFlightId'
   const guests = family.guests.filter((g) => g[column] === flightId)
   if (!flight || !guests.length) return { error: 'That flight is no longer on your RSVP.' }
@@ -115,7 +115,7 @@ export async function reportFlightTimes(flightId: string, input: ReportTimesInpu
 
   const times = { departTime, arriveDate, arriveTime }
   const guestIds = guests.map((g) => g.id)
-  const others = resolveFlightTimes(flight, flight.reports.filter((r) => !guestIds.includes(r.guestId)))
+  const others = resolveFlightTimes(flight, flight.reports.map(toReportRecord).filter((r) => !guestIds.includes(r.guestId)))
   const verb = others.source !== 'NONE' && sameFlightTimes(flight, others, times) ? 'confirmed' : 'reported'
   await db.$transaction(
     guestIds.map((guestId) =>

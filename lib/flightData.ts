@@ -150,6 +150,10 @@ export function lookUpFlightsAfterResponse(flightIds: string[]) {
   })
 }
 
+/** Include for Flight.reports: resolveFlightTimes needs each report's family */
+export const reportsWithFamily = { include: { guest: { select: { familyId: true } } } } as const
+export const toReportRecord = <R extends { guest: { familyId: string } }>({ guest, ...r }: R) => ({ ...r, familyId: guest.familyId })
+
 const boardGuest = { id: true, name: true, family: { select: { name: true } } } as const
 const toBoardGuest = (g: { id: string; name: string; family: { name: string } }) => ({ id: g.id, name: g.name, familyName: g.family.name })
 
@@ -166,7 +170,7 @@ export async function loadFlightBoard() {
       include: {
         arrivalGuests: { select: boardGuest, orderBy: { name: 'asc' } },
         departureGuests: { select: boardGuest, orderBy: { name: 'asc' } },
-        reports: true,
+        reports: reportsWithFamily,
       },
       orderBy: [{ date: 'asc' }, { flightNumber: 'asc' }],
     }),
@@ -183,11 +187,15 @@ export async function loadFlightBoard() {
       orderBy: { name: 'asc' },
     }),
   ])
-  const flights = rows.map(({ arrivalGuests, departureGuests, ...f }) => ({
-    ...f,
-    guests: (f.direction === 'ARRIVAL' ? arrivalGuests : departureGuests).map(toBoardGuest),
-    times: resolveFlightTimes(f, f.reports),
-  }))
+  const flights = rows.map(({ arrivalGuests, departureGuests, ...f }) => {
+    const reports = f.reports.map(toReportRecord)
+    return {
+      ...f,
+      reports,
+      guests: (f.direction === 'ARRIVAL' ? arrivalGuests : departureGuests).map(toBoardGuest),
+      times: resolveFlightTimes(f, reports),
+    }
+  })
   return {
     arrivals: flights.filter((f) => f.direction === 'ARRIVAL'),
     departures: flights.filter((f) => f.direction === 'DEPARTURE'),
@@ -203,10 +211,15 @@ export async function loadFamilyFlights(guestIds: string[]) {
   const ours = { where: { id: { in: guestIds } }, select: { id: true } }
   const rows = await db.flight.findMany({
     where: { OR: [{ arrivalGuests: { some: { id: { in: guestIds } } } }, { departureGuests: { some: { id: { in: guestIds } } } }] },
-    include: { arrivalGuests: ours, departureGuests: ours, reports: true },
+    include: { arrivalGuests: ours, departureGuests: ours, reports: reportsWithFamily },
   })
   return rows.map(({ arrivalGuests, departureGuests, apiRaw, ...f }) => {
     const onIt = new Set([...arrivalGuests, ...departureGuests].map((g) => g.id))
-    return { ...f, originUtcOffset: originUtcOffset({ ...f, apiRaw }), guestIds: guestIds.filter((id) => onIt.has(id)) }
+    return {
+      ...f,
+      reports: f.reports.map(toReportRecord),
+      originUtcOffset: originUtcOffset({ ...f, apiRaw }),
+      guestIds: guestIds.filter((id) => onIt.has(id)),
+    }
   })
 }

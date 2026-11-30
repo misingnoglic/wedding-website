@@ -30,8 +30,10 @@ const flight = (over: Partial<FlightRecord> = {}): FlightRecord => ({
 })
 
 let clock = 0
-const report = (guestId: string, departTime = '08:50', arriveTime = '10:53', arriveDate: string | null = null): ReportRecord => ({
+/** Each guest is their own family unless `familyId` says otherwise */
+const report = (guestId: string, departTime = '08:50', arriveTime = '10:53', { arriveDate = null as string | null, familyId = guestId } = {}): ReportRecord => ({
   guestId,
+  familyId,
   departTime,
   arriveDate,
   arriveTime,
@@ -56,10 +58,10 @@ test('a guest confirming the airline data', () => {
 })
 
 test('a report without arriveDate matches a same-day landing', () => {
-  assert.equal(resolveFlightTimes(flight(), [report('a', '08:50', '10:53', '2026-12-09')]).confirmations, 1)
+  assert.equal(resolveFlightTimes(flight(), [report('a', '08:50', '10:53', { arriveDate: '2026-12-09' })]).confirmations, 1)
 })
 
-test('one dissenting guest changes only their own page', () => {
+test('one dissenting family changes only their own page', () => {
   const reports = [report('a', '09:00', '11:05')]
   const others = resolveFlightTimes(flight(), reports, ['b'])
   assert.deepEqual([others.source, times(others), others.conflict], ['AIRLINE', '08:50-10:53', true])
@@ -67,9 +69,28 @@ test('one dissenting guest changes only their own page', () => {
   assert.deepEqual([own.source, times(own)], ['YOURS', '09:00-11:05'])
 })
 
-test('two guests agreeing outvote the airline data', () => {
+test('two families agreeing outvote the airline data', () => {
   const r = resolveFlightTimes(flight(), [report('a', '09:00', '11:05'), report('b', '09:00', '11:05')], ['c'])
-  assert.deepEqual([r.source, times(r), r.confirmations], ['GUESTS', '09:00-11:05', 2])
+  assert.deepEqual([r.source, times(r), r.confirmations, r.conflict], ['GUESTS', '09:00-11:05', 2, false])
+})
+
+test('a family of two dissenting counts once, so the airline data still wins', () => {
+  const family = { familyId: 'smiths' }
+  const r = resolveFlightTimes(flight(), [report('a', '09:00', '11:05', family), report('b', '09:00', '11:05', family)], ['c'])
+  assert.deepEqual([r.source, times(r), r.confirmations, r.conflict], ['AIRLINE', '08:50-10:53', 0, true])
+})
+
+test('confirmations count families, not guests', () => {
+  const family = { familyId: 'smiths' }
+  const r = resolveFlightTimes(flight(), [report('a', '08:50', '10:53', family), report('b', '08:50', '10:53', family), report('c')])
+  assert.deepEqual([r.source, r.confirmations, r.conflict], ['GUESTS', 2, false])
+})
+
+test('a family votes with its latest report', () => {
+  const family = { familyId: 'smiths' }
+  const reports = [report('a', '09:00', '11:05', family), report('c', '09:00', '11:05'), report('b', '08:50', '10:53', family)]
+  const r = resolveFlightTimes(flight(), reports, ['d'])
+  assert.deepEqual([r.source, times(r), r.confirmations, r.conflict], ['GUESTS', '08:50-10:53', 1, true])
 })
 
 test('with no airline data the first guest’s times are shared for others to confirm', () => {
@@ -101,10 +122,6 @@ test('admin times beat everything, including the viewer’s own report', () => {
 test('admin can set one time and keep the airline’s other one', () => {
   const r = resolveFlightTimes(flight({ adminArriveTime: '11:15' }), [])
   assert.deepEqual([r.source, times(r)], ['ADMIN', '08:50-11:15'])
-})
-
-test('a FlightAware mismatch is flagged as a conflict', () => {
-  assert.equal(resolveFlightTimes(flight({ apiStatus: 'MISMATCH' }), []).conflict, true)
 })
 
 test('flightTargets normalizes numbers and handles each direction on its own', () => {
@@ -151,13 +168,14 @@ test('unusableFlightEntries: a number without a valid date, or a date without a 
 })
 
 test('attentionReasons', () => {
-  const reasons = (f: FlightRecord, reports: ReportRecord[] = []) => attentionReasons(f, resolveFlightTimes(f, reports), reports.length)
+  const reasons = (f: FlightRecord, reports: ReportRecord[] = []) => attentionReasons(f, resolveFlightTimes(f, reports))
   assert.deepEqual(reasons(flight()), [])
   assert.deepEqual(reasons(flight({ apiStatus: 'PENDING' })), ['PENDING'])
   assert.deepEqual(reasons(flight({ apiStatus: 'MISMATCH' })), ['MISMATCH'])
   assert.deepEqual(reasons(flight({ apiStatus: 'NOT_FOUND' })), ['NOT_FOUND'])
   assert.deepEqual(reasons(flight(), [report('a', '09:00', '11:05')]), ['CONFLICT'])
   assert.deepEqual(reasons(flight(), [report('a')]), []) // a confirmation
+  assert.deepEqual(reasons(flight(), [report('a', '09:00', '11:05', { familyId: 's' }), report('b', '08:50', '10:53', { familyId: 's' })]), []) // changed their mind
   // Admin times settle the airline data, but not a guest who disagrees with them
   assert.deepEqual(reasons(flight({ apiStatus: 'NOT_FOUND', adminArriveTime: '11:00' })), [])
   assert.deepEqual(reasons(flight({ apiStatus: 'MISMATCH', adminArriveTime: '11:00' }), [report('a')]), ['CONFLICT'])
@@ -168,7 +186,8 @@ test('sourceLabel', () => {
     sourceLabel({ apiStatus: f.apiStatus, apiCrossCheck: crossCheck }, resolveFlightTimes(f, reports))
   assert.equal(label(flight()), 'Airline')
   assert.equal(label(flight(), 'AGREES'), '✓ FlightAware agrees')
-  assert.equal(label(flight(), 'AGREES', [report('a'), report('b')]), '2 guests confirmed')
+  assert.equal(label(flight(), 'AGREES', [report('a'), report('b')]), '2 families confirmed')
+  assert.equal(label(flight(), 'AGREES', [report('a', '08:50', '10:53', { familyId: 's' }), report('b', '08:50', '10:53', { familyId: 's' })]), '1 family confirmed')
   assert.equal(label(flight({ adminArriveTime: '11:00' })), 'Admin')
   assert.equal(label(flight({ apiStatus: 'NOT_FOUND' })), 'Not found')
   assert.equal(label(flight({ apiStatus: 'PENDING' })), 'Not looked up yet')

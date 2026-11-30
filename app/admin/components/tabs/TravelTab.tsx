@@ -15,7 +15,7 @@ interface TravelTabProps {
 }
 
 const ATTENTION: Record<Attention, string> = {
-  CONFLICT: 'A guest reported different times',
+  CONFLICT: 'A family reported different times',
   NOT_FOUND: 'Not found in the airline data. Airlines sometimes renumber flights. Ask the guests to check their booking.',
   ERROR: 'The airline lookup failed',
   MISMATCH: 'FlightAware disagrees with OAG',
@@ -37,7 +37,7 @@ export default function TravelTab({ guests, flights, airlineChanges, onOpenEditG
   })
 
   const needsAttention = [...flights.arrivals, ...flights.departures]
-    .map((flight) => ({ flight, reasons: attentionReasons(flight, flight.times, flight.reports.length) }))
+    .map((flight) => ({ flight, reasons: attentionReasons(flight, flight.times) }))
     .filter((a) => a.reasons.length)
     .sort((a, b) => caboTime(a.flight).date.localeCompare(caboTime(b.flight).date))
   const recentChanges = airlineChanges.slice(0, 5)

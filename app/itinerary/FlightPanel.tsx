@@ -55,7 +55,7 @@ export default function FlightPanel({ flight, readOnly }: { flight: FlightEventI
                 <div className="flex flex-wrap items-center gap-2">
                     {flight.confirmations > 0 && (
                         <span className="w-full text-xs text-sage">
-                            ✓ {flight.confirmations} guest{flight.confirmations === 1 ? '' : 's'} on this flight confirmed these times
+                            ✓ {flight.confirmations} {flight.confirmations === 1 ? 'family' : 'families'} on this flight confirmed these times
                         </span>
                     )}
                     <span className="text-black">Are these your times?</span>

@@ -26,6 +26,7 @@ export interface FlightRecord {
 
 export interface ReportRecord {
   guestId: string
+  familyId: string
   departTime: string
   arriveDate: string | null
   arriveTime: string
@@ -34,8 +35,8 @@ export interface ReportRecord {
 
 export interface ResolvedFlight extends FlightTimes {
   source: TimesSource
-  confirmations: number // reports that match the times shown
-  conflict: boolean // a report, or FlightAware, disagrees with the times shown
+  confirmations: number // families whose latest report matches the times shown
+  conflict: boolean // a family's latest report disagrees with the times shown
 }
 
 /** The date a flight takes off: the airline data knows it; otherwise ARRIVAL dates are landing dates */
@@ -57,23 +58,21 @@ export const sameFlightTimes = (flight: FlightRecord, a: FlightTimes, b: FlightT
 
 /**
  * The times a family of `viewerGuestIds` sees (or the admin, when there are none). Order: the
- * admin's times, the family's own latest report, then a vote between the airline data and guests'
- * reports. The airline data counts as one vote and wins ties, so one guest who says "mine are
- * different" changes only their own page until a second guest agrees with them.
+ * admin's times, the family's own latest report, then a vote between the airline data and the
+ * families' reports, each family voting once with its latest report. The airline data counts as one
+ * vote and wins ties, so one family who says "mine are different" changes only their own page until
+ * a second family agrees with them.
  */
 export function resolveFlightTimes(flight: FlightRecord, reports: ReportRecord[], viewerGuestIds: string[] = []): ResolvedFlight {
   const departDate = departDateOf(flight)
   const airline = airlineTimes(flight)
+  const latestFirst = reports.toSorted((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime())
+  const votes = latestFirst.filter((r, i) => latestFirst.findIndex((o) => o.familyId === r.familyId) === i)
 
   const finish = (times: FlightTimes, source: TimesSource): ResolvedFlight => {
     const key = timesKey(times, departDate)
-    const matching = reports.filter((r) => timesKey(r, departDate) === key).length
-    return {
-      ...times,
-      source,
-      confirmations: matching,
-      conflict: matching < reports.length || flight.apiStatus === 'MISMATCH',
-    }
+    const matching = votes.filter((r) => timesKey(r, departDate) === key).length
+    return { ...times, source, confirmations: matching, conflict: matching < votes.length }
   }
 
   if (flight.adminDepartTime || flight.adminArriveTime) {
@@ -87,15 +86,13 @@ export function resolveFlightTimes(flight: FlightRecord, reports: ReportRecord[]
     )
   }
 
-  const own = reports
-    .filter((r) => viewerGuestIds.includes(r.guestId))
-    .sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime())[0]
+  const own = latestFirst.find((r) => viewerGuestIds.includes(r.guestId))
   if (own) return finish(own, 'YOURS')
 
-  // Vote: each distinct set of reported times, plus one vote for the airline data
+  // Vote: each distinct set of times the families reported, plus one vote for the airline data
   const tallies = new Map<string, { times: FlightTimes; votes: number; latest: number; airline: boolean }>()
   if (airline) tallies.set(timesKey(airline, departDate), { times: airline, votes: 1, latest: 0, airline: true })
-  for (const r of reports) {
+  for (const r of votes) {
     const key = timesKey(r, departDate)
     const tally = tallies.get(key) ?? { times: r, votes: 0, latest: 0, airline: false }
     tally.votes++
@@ -193,12 +190,12 @@ export function unusableFlightEntries(guest: GuestFlightFields): UnusableEntry[]
 export type Attention = 'CONFLICT' | 'NOT_FOUND' | 'ERROR' | 'MISMATCH' | 'PENDING'
 
 /**
- * Why the admin should look at a flight: a guest's report disagrees with the times shown, or the
+ * Why the admin should look at a flight: a family's report disagrees with the times shown, or the
  * airline data is missing or doubtful. Admin times settle the latter.
  */
-export function attentionReasons(flight: FlightRecord, times: ResolvedFlight, reportCount: number): Attention[] {
+export function attentionReasons(flight: FlightRecord, times: ResolvedFlight): Attention[] {
   const reasons: Attention[] = []
-  if (times.confirmations < reportCount) reasons.push('CONFLICT')
+  if (times.conflict) reasons.push('CONFLICT')
   if (times.source !== 'ADMIN' && ['NOT_FOUND', 'ERROR', 'MISMATCH', 'PENDING'].includes(flight.apiStatus)) {
     reasons.push(flight.apiStatus as Attention)
   }
@@ -208,7 +205,7 @@ export function attentionReasons(flight: FlightRecord, times: ResolvedFlight, re
 /** What the admin sees as the source of a flight's times */
 export function sourceLabel(flight: { apiStatus: string; apiCrossCheck: string | null }, times: ResolvedFlight) {
   if (times.source === 'ADMIN') return 'Admin'
-  if (times.source === 'GUESTS') return `${times.confirmations} guest${times.confirmations === 1 ? '' : 's'} confirmed`
+  if (times.source === 'GUESTS') return `${times.confirmations} ${times.confirmations === 1 ? 'family' : 'families'} confirmed`
   if (times.source === 'AIRLINE') return flight.apiCrossCheck === 'AGREES' ? '✓ FlightAware agrees' : 'Airline'
   return { NOT_FOUND: 'Not found', PENDING: 'Not looked up yet', ERROR: 'Lookup failed' }[flight.apiStatus] ?? 'No times'
 }

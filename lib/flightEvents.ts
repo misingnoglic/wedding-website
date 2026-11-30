@@ -29,7 +29,7 @@ export interface FlightEventInfo {
   status: FlightStatus
   /** The flight's last event, which carries its status and the questions */
   main: boolean
-  confirmations: number // guests' reports matching the times shown
+  confirmations: number // families whose reports match the times shown
   notFound: string | null
   from: string
   to: string
