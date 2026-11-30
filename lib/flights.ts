@@ -150,3 +150,121 @@ export function flightLinksStale(
     !after.DEPARTURE !== !prev.departureFlightId
   )
 }
+
+// --- Admin travel board --------------------------------------------------------------------------
+
+/** A flight entry that can't be linked: a number without a valid date, or a date without a number */
+export interface UnusableEntry {
+  direction: FlightDirection
+  flightNumber: string | null
+  date: string | null
+}
+
+export function unusableFlightEntries(guest: GuestFlightFields): UnusableEntry[] {
+  const targets = flightTargets(guest)
+  const entries = [
+    ['ARRIVAL', guest.arrivalFlightNumber, guest.arrivalDate],
+    ['DEPARTURE', guest.departureFlightNumber, guest.departureDate],
+  ] as const
+  return entries.flatMap(([direction, flightNumber, date]) =>
+    !targets[direction] && (flightNumber?.trim() || date?.trim()) ? [{ direction, flightNumber, date }] : []
+  )
+}
+
+export type Attention = 'CONFLICT' | 'NOT_FOUND' | 'ERROR' | 'MISMATCH' | 'PENDING'
+
+/**
+ * Why the admin should look at a flight: a guest's report disagrees with the times shown, or the
+ * airline data is missing or doubtful. Admin times settle the latter.
+ */
+export function attentionReasons(flight: FlightRecord, times: ResolvedFlight, reportCount: number): Attention[] {
+  const reasons: Attention[] = []
+  if (times.confirmations < reportCount) reasons.push('CONFLICT')
+  if (times.source !== 'ADMIN' && ['NOT_FOUND', 'ERROR', 'MISMATCH', 'PENDING'].includes(flight.apiStatus)) {
+    reasons.push(flight.apiStatus as Attention)
+  }
+  return reasons
+}
+
+/** What the admin sees as the source of a flight's times */
+export function sourceLabel(flight: { apiStatus: string; apiCrossCheck: string | null }, times: ResolvedFlight) {
+  if (times.source === 'ADMIN') return 'Admin'
+  if (times.source === 'GUESTS') return `${times.confirmations} guest${times.confirmations === 1 ? '' : 's'} confirmed`
+  if (times.source === 'AIRLINE') return flight.apiCrossCheck === 'AGREES' ? '✓ FlightAware agrees' : 'Airline'
+  return { NOT_FOUND: 'Not found', PENDING: 'Not looked up yet', ERROR: 'Lookup failed' }[flight.apiStatus] ?? 'No times'
+}
+
+export interface BoardFlight {
+  direction: string
+  date: string
+  times: FlightTimes
+  guests: unknown[]
+}
+
+/** When a flight is at SJD, in Cabo time: landing for arrivals, takeoff for departures */
+export const caboTime = (f: BoardFlight) =>
+  f.direction === 'ARRIVAL' ? { date: f.times.arriveDate ?? f.date, time: f.times.arriveTime } : { date: f.date, time: f.times.departTime }
+
+export const SHUTTLE_WINDOW_MINUTES = 45
+
+/** Flights at SJD within SHUTTLE_WINDOW_MINUTES of the window's first one; start null holds flights with no known time */
+export interface TimeWindow<T> {
+  start: string | null
+  end: string | null
+  flights: T[]
+  headcount: number
+}
+
+const minutes = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5))
+
+/** Flights by Cabo day, then into shuttle windows by their SJD time */
+export function shuttleWindows<T extends BoardFlight>(flights: T[]): { date: string; windows: TimeWindow<T>[] }[] {
+  const days = new Map<string, T[]>()
+  for (const f of flights) {
+    const { date } = caboTime(f)
+    days.set(date, [...(days.get(date) ?? []), f])
+  }
+  return [...days]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([date, list]) => {
+      const windows: Omit<TimeWindow<T>, 'headcount'>[] = []
+      const timed = list.filter((f) => caboTime(f).time).sort((a, b) => caboTime(a).time!.localeCompare(caboTime(b).time!))
+      for (const f of timed) {
+        const time = caboTime(f).time!
+        const last = windows.at(-1)
+        if (last && minutes(time) - minutes(last.start!) <= SHUTTLE_WINDOW_MINUTES) {
+          last.flights.push(f)
+          last.end = time
+        } else {
+          windows.push({ start: time, end: time, flights: [f] })
+        }
+      }
+      const unknown = list.filter((f) => !caboTime(f).time)
+      if (unknown.length) windows.push({ start: null, end: null, flights: unknown })
+      return { date, windows: windows.map((w) => ({ ...w, headcount: w.flights.reduce((n, f) => n + f.guests.length, 0) })) }
+    })
+}
+
+export const flightLabel = (f: { flightNumber: string; direction: string; date: string }) =>
+  `${f.flightNumber} (${f.direction === 'ARRIVAL' ? 'arriving' : 'leaving'} ${f.date})`
+
+type AirlineFields = Pick<FlightRecord, 'apiStatus' | 'apiDepartDate' | 'apiDepartTime' | 'apiArriveDate' | 'apiArriveTime'>
+
+const AIRLINE_FIELDS: [keyof AirlineFields, string][] = [
+  ['apiStatus', 'status'],
+  ['apiDepartDate', 'departure date'],
+  ['apiDepartTime', 'departure time'],
+  ['apiArriveDate', 'arrival date'],
+  ['apiArriveTime', 'arrival time'],
+]
+
+/**
+ * What a lookup changed in the airline data, e.g. "arrival time 10:53 → 11:15"; null when nothing
+ * did. Times that went away are covered by the status change that wiped them.
+ */
+export function airlineChanges(before: AirlineFields, after: AirlineFields): string | null {
+  const changes = AIRLINE_FIELDS.filter(([key]) => before[key] !== after[key] && (key === 'apiStatus' || after[key])).map(
+    ([key, label]) => `${label} ${before[key] ?? 'none'} → ${after[key] ?? 'none'}`
+  )
+  return changes.length ? changes.join(', ') : null
+}

@@ -8,7 +8,7 @@
 // guest's flight number or date.
 import { db } from '../lib/db'
 import { linkGuestFlights, refreshFlight } from '../lib/flightData'
-import { flightTargets, type FlightTarget } from '../lib/flights'
+import { flightTargets, unusableFlightEntries, type FlightTarget } from '../lib/flights'
 import type { FlightDirection, LookupResult } from '../lib/flightLookup'
 
 const APPLY = process.argv.includes('--apply')
@@ -50,18 +50,13 @@ async function main() {
   const flights = new Map<string, string[]>()
   const unusable: string[] = []
   for (const g of guests) {
-    const targets = flightTargets(g)
-    for (const [direction, number, date] of [
-      ['ARRIVAL', g.arrivalFlightNumber, g.arrivalDate],
-      ['DEPARTURE', g.departureFlightNumber, g.departureDate],
-    ] as const) {
-      const target = targets[direction]
-      if (target) {
-        const key = keyOf(target, direction)
-        flights.set(key, [...(flights.get(key) ?? []), g.name])
-      } else if (number?.trim() || date?.trim()) {
-        unusable.push(`${g.name}: ${direction.toLowerCase()} "${number ?? ''}" on "${date ?? ''}"`)
-      }
+    for (const [direction, target] of Object.entries(flightTargets(g)) as [FlightDirection, FlightTarget | null][]) {
+      if (!target) continue
+      const key = keyOf(target, direction)
+      flights.set(key, [...(flights.get(key) ?? []), g.name])
+    }
+    for (const e of unusableFlightEntries(g)) {
+      unusable.push(`${g.name}: ${e.direction.toLowerCase()} "${e.flightNumber ?? ''}" on "${e.date ?? ''}"`)
     }
   }
 

@@ -1,9 +1,17 @@
 // Database side of flights: linking guests to Flight rows and storing airline lookups. Server only.
 import { Prisma } from '@prisma/client'
 import { after } from 'next/server'
+import { logAuditEvent, type AuditActorType } from './audit'
 import { db } from './db'
 import { lookupFlight, type FlightDirection, type LookupResult } from './flightLookup'
-import { flightTargets, type GuestFlightFields } from './flights'
+import {
+  airlineChanges,
+  flightLabel,
+  flightTargets,
+  resolveFlightTimes,
+  unusableFlightEntries,
+  type GuestFlightFields,
+} from './flights'
 
 const LINK_COLUMNS = [
   ['ARRIVAL', 'arrivalFlightId'],
@@ -55,7 +63,7 @@ export async function linkGuestFlights(tx: Prisma.TransactionClient, guestId: st
   return pending
 }
 
-const hasGuests: Prisma.FlightWhereInput = { OR: [{ arrivalGuests: { some: {} } }, { departureGuests: { some: {} } }] }
+export const hasGuests: Prisma.FlightWhereInput = { OR: [{ arrivalGuests: { some: {} } }, { departureGuests: { some: {} } }] }
 
 /** Deletes these flights if no guest is on them and the admin hasn't set times on them */
 async function deleteUnusedFlights(tx: Prisma.TransactionClient, flightIds: string[]) {
@@ -100,7 +108,25 @@ export async function refreshFlight(flightId: string, options?: { crossCheck?: b
     result.status === 'ERROR' && flight.apiDepartTime
       ? { apiNote: result.note, apiCheckedAt: new Date() }
       : apiFields(result)
-  return { result, flight: await db.flight.update({ where: { id: flightId }, data }) }
+  return { result, before: flight, flight: await db.flight.update({ where: { id: flightId }, data }) }
+}
+
+/**
+ * Refreshes a flight with a FlightAware cross-check, and records an audit event when the airline's
+ * times or the status changed (e.g. FOUND becoming NOT_FOUND after a renumbering).
+ */
+export async function refreshFlightAndRecord(flightId: string, actor: { actorType: AuditActorType; actorName: string }) {
+  const { before, flight } = await refreshFlight(flightId, { crossCheck: true })
+  const changes = airlineChanges(before, flight)
+  if (changes) {
+    await logAuditEvent({
+      ...actor,
+      eventType: 'FLIGHT_UPDATED',
+      description: `Airline data for ${flightLabel(flight)} changed: ${changes}.`,
+      details: { flightId, apiNote: flight.apiNote },
+    })
+  }
+  return { flight, changes }
 }
 
 /**
@@ -122,3 +148,51 @@ export function lookUpFlightsAfterResponse(flightIds: string[]) {
     }
   })
 }
+
+const boardGuest = { id: true, name: true, family: { select: { name: true } } } as const
+const toBoardGuest = (g: { id: string; name: string; family: { name: string } }) => ({ id: g.id, name: g.name, familyName: g.family.name })
+
+/**
+ * Every flight with a guest on it, split into arrivals and departures, each with its guests, their
+ * reported times and the times everyone sees (no viewer); plus guests' flight entries that can't be
+ * linked to a flight (a number without a valid date, or the other way round).
+ */
+export async function loadFlightBoard() {
+  const [rows, entered] = await Promise.all([
+    db.flight.findMany({
+      where: hasGuests,
+      omit: { apiRaw: true },
+      include: {
+        arrivalGuests: { select: boardGuest, orderBy: { name: 'asc' } },
+        departureGuests: { select: boardGuest, orderBy: { name: 'asc' } },
+        reports: true,
+      },
+      orderBy: [{ date: 'asc' }, { flightNumber: 'asc' }],
+    }),
+    db.guest.findMany({
+      where: {
+        OR: [
+          { arrivalFlightNumber: { not: null } },
+          { arrivalDate: { not: null } },
+          { departureFlightNumber: { not: null } },
+          { departureDate: { not: null } },
+        ],
+      },
+      select: { ...boardGuest, arrivalFlightNumber: true, arrivalDate: true, departureFlightNumber: true, departureDate: true },
+      orderBy: { name: 'asc' },
+    }),
+  ])
+  const flights = rows.map(({ arrivalGuests, departureGuests, ...f }) => ({
+    ...f,
+    guests: (f.direction === 'ARRIVAL' ? arrivalGuests : departureGuests).map(toBoardGuest),
+    times: resolveFlightTimes(f, f.reports),
+  }))
+  return {
+    arrivals: flights.filter((f) => f.direction === 'ARRIVAL'),
+    departures: flights.filter((f) => f.direction === 'DEPARTURE'),
+    unusable: entered.flatMap((g) => unusableFlightEntries(g).map((entry) => ({ ...entry, guest: toBoardGuest(g) }))),
+  }
+}
+
+export type FlightBoard = Awaited<ReturnType<typeof loadFlightBoard>>
+export type FlightOnBoard = FlightBoard['arrivals'][number]

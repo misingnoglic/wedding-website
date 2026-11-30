@@ -1,6 +1,18 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { flightLinksStale, flightTargets, FlightRecord, ReportRecord, resolveFlightTimes } from './flights'
+import {
+  airlineChanges,
+  attentionReasons,
+  BoardFlight,
+  flightLinksStale,
+  flightTargets,
+  FlightRecord,
+  ReportRecord,
+  resolveFlightTimes,
+  shuttleWindows,
+  sourceLabel,
+  unusableFlightEntries,
+} from './flights'
 
 const flight = (over: Partial<FlightRecord> = {}): FlightRecord => ({
   date: '2026-12-09',
@@ -106,4 +118,95 @@ test('flightLinksStale', () => {
   assert.equal(flightLinksStale(linked, { ...entered, arrivalFlightNumber: null }), true)
   assert.equal(flightLinksStale({ ...linked, arrivalFlightId: null }, entered), true) // saved before links existed
   assert.equal(flightLinksStale({ ...linked, departureFlightId: 'stale' }, entered), true) // link with no entry behind it
+})
+
+test('unusableFlightEntries: a number without a valid date, or a date without a number', () => {
+  assert.deepEqual(
+    unusableFlightEntries({ arrivalFlightNumber: 'AA 1304', arrivalDate: 'Dec 9', departureFlightNumber: null, departureDate: '2026-12-13' }),
+    [
+      { direction: 'ARRIVAL', flightNumber: 'AA 1304', date: 'Dec 9' },
+      { direction: 'DEPARTURE', flightNumber: null, date: '2026-12-13' },
+    ]
+  )
+  assert.deepEqual(
+    unusableFlightEntries({ arrivalFlightNumber: 'AA 1304', arrivalDate: '2026-12-09', departureFlightNumber: ' ', departureDate: null }),
+    []
+  )
+})
+
+test('attentionReasons', () => {
+  const reasons = (f: FlightRecord, reports: ReportRecord[] = []) => attentionReasons(f, resolveFlightTimes(f, reports), reports.length)
+  assert.deepEqual(reasons(flight()), [])
+  assert.deepEqual(reasons(flight({ apiStatus: 'PENDING' })), ['PENDING'])
+  assert.deepEqual(reasons(flight({ apiStatus: 'MISMATCH' })), ['MISMATCH'])
+  assert.deepEqual(reasons(flight({ apiStatus: 'NOT_FOUND' })), ['NOT_FOUND'])
+  assert.deepEqual(reasons(flight(), [report('a', '09:00', '11:05')]), ['CONFLICT'])
+  assert.deepEqual(reasons(flight(), [report('a')]), []) // a confirmation
+  // Admin times settle the airline data, but not a guest who disagrees with them
+  assert.deepEqual(reasons(flight({ apiStatus: 'NOT_FOUND', adminArriveTime: '11:00' })), [])
+  assert.deepEqual(reasons(flight({ apiStatus: 'MISMATCH', adminArriveTime: '11:00' }), [report('a')]), ['CONFLICT'])
+})
+
+test('sourceLabel', () => {
+  const label = (f: FlightRecord, crossCheck: string | null = null, reports: ReportRecord[] = []) =>
+    sourceLabel({ apiStatus: f.apiStatus, apiCrossCheck: crossCheck }, resolveFlightTimes(f, reports))
+  assert.equal(label(flight()), 'Airline')
+  assert.equal(label(flight(), 'AGREES'), '✓ FlightAware agrees')
+  assert.equal(label(flight(), 'AGREES', [report('a'), report('b')]), '2 guests confirmed')
+  assert.equal(label(flight({ adminArriveTime: '11:00' })), 'Admin')
+  assert.equal(label(flight({ apiStatus: 'NOT_FOUND' })), 'Not found')
+  assert.equal(label(flight({ apiStatus: 'PENDING' })), 'Not looked up yet')
+})
+
+const board = (direction: string, date: string, departTime: string | null, arriveTime: string | null, guests = 1, arriveDate: string | null = null): BoardFlight => ({
+  direction,
+  date,
+  times: { departTime, arriveDate, arriveTime },
+  guests: Array(guests).fill(null),
+})
+
+test('shuttleWindows: arrivals by day, then 45-minute windows of SJD landing time', () => {
+  const a = board('ARRIVAL', '2026-12-09', '08:50', '10:53', 2)
+  const b = board('ARRIVAL', '2026-12-09', '07:00', '11:38') // 45 minutes after a: same window
+  const c = board('ARRIVAL', '2026-12-09', '07:00', '11:39') // 46 minutes after a: next window
+  const d = board('ARRIVAL', '2026-12-09', '06:00', '12:20') // 41 minutes after c
+  const unknown = board('ARRIVAL', '2026-12-09', null, null, 3)
+  const redEye = board('ARRIVAL', '2026-12-08', '23:30', '06:10', 1, '2026-12-08') // the guest's date, the landing date, wins
+  const nextDay = board('ARRIVAL', '2026-12-10', '09:00', '10:00')
+  const days = shuttleWindows([d, unknown, c, nextDay, a, redEye, b])
+  assert.deepEqual(
+    days.map((day) => [day.date, day.windows.map((w) => [w.start, w.end, w.flights.length, w.headcount])]),
+    [
+      ['2026-12-08', [['06:10', '06:10', 1, 1]]],
+      [
+        '2026-12-09',
+        [
+          ['10:53', '11:38', 2, 3],
+          ['11:39', '12:20', 2, 2],
+          [null, null, 1, 3],
+        ],
+      ],
+      ['2026-12-10', [['10:00', '10:00', 1, 1]]],
+    ]
+  )
+  assert.deepEqual(days[1].windows[0].flights, [a, b])
+})
+
+test('shuttleWindows: departures go by SJD takeoff time', () => {
+  const days = shuttleWindows([board('DEPARTURE', '2026-12-13', '14:00', '19:30'), board('DEPARTURE', '2026-12-13', '13:30', '16:00')])
+  assert.deepEqual(days.map((d) => d.windows.map((w) => [w.start, w.end])), [[['13:30', '14:00']]])
+})
+
+test('airlineChanges', () => {
+  const found = { apiStatus: 'FOUND', apiDepartDate: '2026-12-09', apiDepartTime: '08:50', apiArriveDate: '2026-12-09', apiArriveTime: '10:53' }
+  assert.equal(airlineChanges(found, { ...found }), null)
+  assert.equal(airlineChanges(found, { ...found, apiArriveTime: '11:15' }), 'arrival time 10:53 → 11:15')
+  assert.equal(
+    airlineChanges(found, { apiStatus: 'NOT_FOUND', apiDepartDate: null, apiDepartTime: null, apiArriveDate: null, apiArriveTime: null }),
+    'status FOUND → NOT_FOUND'
+  )
+  assert.equal(
+    airlineChanges({ ...found, apiStatus: 'PENDING', apiDepartTime: null, apiArriveTime: null }, found),
+    'status PENDING → FOUND, departure time none → 08:50, arrival time none → 10:53'
+  )
 })
