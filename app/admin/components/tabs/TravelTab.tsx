@@ -2,7 +2,7 @@
 
 import { useMemo, type ReactNode } from 'react'
 import type { FlightBoard, FlightOnBoard } from '@/lib/flightData'
-import { attentionReasons, caboTime, timeGroups, type Attention } from '@/lib/flights'
+import { attentionReasons, caboTime, conflictingReports, timeGroups, type Attention } from '@/lib/flights'
 import { formatDate, formatTime, formatTimeRange } from '@/lib/itinerary'
 import { AuditEventItem, FlatGuest } from '../../types'
 import FlightCard, { shortDate } from '../travel/FlightCard'
@@ -107,9 +107,9 @@ export default function TravelTab({ guests, flights, airlineChanges, onOpenEditG
                   ))}
                   {flight.apiNote && <li className="text-amber-800/80">{flight.apiNote}</li>}
                   {reasons.includes('CONFLICT') &&
-                    flight.reports.map((r) => (
-                      <li key={r.guestId}>
-                        {flight.guests.find((g) => g.id === r.guestId)?.name ?? 'A guest'} says {formatTime(r.departTime)} →{' '}
+                    conflictingReports(flight, flight.reports, flight.times).map((r) => (
+                      <li key={r.familyId}>
+                        {flight.guests.find((g) => g.id === r.guestId)?.familyName ?? 'A family'} reported {formatTime(r.departTime)} →{' '}
                         {formatTime(r.arriveTime)}
                         {r.arriveDate ? ` (${shortDate(r.arriveDate)})` : ''}
                       </li>

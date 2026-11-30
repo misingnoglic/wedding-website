@@ -4,6 +4,7 @@ import {
   airlineChanges,
   attentionReasons,
   BoardFlight,
+  conflictingReports,
   flightLinksStale,
   flightTargets,
   FlightRecord,
@@ -179,6 +180,20 @@ test('attentionReasons', () => {
   // Admin times settle the airline data, but not a guest who disagrees with them
   assert.deepEqual(reasons(flight({ apiStatus: 'NOT_FOUND', adminArriveTime: '11:00' })), [])
   assert.deepEqual(reasons(flight({ apiStatus: 'MISMATCH', adminArriveTime: '11:00' }), [report('a')]), ['CONFLICT'])
+})
+
+test('conflictingReports: one per family whose latest report disagrees', () => {
+  const smiths = { familyId: 'smiths' }
+  const reports = [
+    report('a', '09:00', '11:05', smiths),
+    report('b', '09:00', '11:05', smiths),
+    report('c'),
+    report('d', '07:00', '09:30', { familyId: 'jones' }),
+    report('e', '08:50', '10:53', { familyId: 'jones' }),
+  ]
+  const conflicts = (f: FlightRecord) => conflictingReports(f, reports, resolveFlightTimes(f, reports)).map((r) => r.guestId)
+  assert.deepEqual(conflicts(flight()), ['b'])
+  assert.deepEqual(conflicts(flight({ adminArriveTime: '11:05', adminDepartTime: '09:00' })), ['e', 'c'])
 })
 
 test('sourceLabel', () => {

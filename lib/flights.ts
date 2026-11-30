@@ -56,6 +56,16 @@ const NO_TIMES: FlightTimes = { departTime: null, arriveDate: null, arriveTime: 
 export const sameFlightTimes = (flight: FlightRecord, a: FlightTimes, b: FlightTimes) =>
   timesKey(a, departDateOf(flight)) === timesKey(b, departDateOf(flight))
 
+/** Each family's latest report, latest first */
+function latestPerFamily<R extends ReportRecord>(reports: R[]) {
+  const latestFirst = reports.toSorted((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime())
+  return latestFirst.filter((r, i) => latestFirst.findIndex((o) => o.familyId === r.familyId) === i)
+}
+
+/** The latest report of each family whose times disagree with the times shown */
+export const conflictingReports = <R extends ReportRecord>(flight: FlightRecord, reports: R[], times: FlightTimes) =>
+  latestPerFamily(reports).filter((r) => !sameFlightTimes(flight, r, times))
+
 /**
  * The times a family of `viewerGuestIds` sees (or the admin, when there are none). Order: the
  * admin's times, the family's own latest report, then a vote between the airline data and the
@@ -67,7 +77,7 @@ export function resolveFlightTimes(flight: FlightRecord, reports: ReportRecord[]
   const departDate = departDateOf(flight)
   const airline = airlineTimes(flight)
   const latestFirst = reports.toSorted((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime())
-  const votes = latestFirst.filter((r, i) => latestFirst.findIndex((o) => o.familyId === r.familyId) === i)
+  const votes = latestPerFamily(latestFirst)
 
   const finish = (times: FlightTimes, source: TimesSource): ResolvedFlight => {
     const key = timesKey(times, departDate)
