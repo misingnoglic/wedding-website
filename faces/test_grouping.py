@@ -5,6 +5,7 @@ from grouping import (
     FaceRecord,
     GroupState,
     GroupingParams,
+    assess_face_quality,
     assign_face_to_group,
     combine_flip_tta,
     decide_tag_for_face,
@@ -185,6 +186,30 @@ class TestGrouping(unittest.TestCase):
         ]
         out2 = regroup_all_faces(faces_same_photo, {}, params=params)
         self.assertEqual(len(out2), 2)
+
+    def test_low_embedding_norm_routes_blurry_faces_to_unsure_and_ranks_prominence(self):
+        good_lm = np.array([[32, 38], [68, 38], [50, 55], [36, 75], [64, 75]], dtype=np.float32)
+        big_box = np.array([0, 0, 300, 300], dtype=np.float32)
+        small_box = np.array([0, 0, 60, 60], dtype=np.float32)
+        frame_area = 2000.0 * 1500.0
+
+        # Blurry degenerate face (norm 14.5) must be marked unsure, never grouped
+        state_blur, q_blur, reason = assess_face_quality(
+            small_box, good_lm * 0.6, 0.90, 100.0, 22.0, emb_norm=14.5, frame_area=frame_area
+        )
+        self.assertEqual(state_blur, "unsure")
+        self.assertEqual(reason, "low_confidence")
+
+        # Prominent sharp foreground portrait scores much higher than small background face
+        state_fg, q_fg, _ = assess_face_quality(
+            big_box, good_lm * 3.0, 0.96, 130.0, 1200.0, emb_norm=25.0, frame_area=frame_area
+        )
+        state_bg, q_bg, _ = assess_face_quality(
+            small_box, good_lm * 0.6, 0.90, 110.0, 180.0, emb_norm=18.5, frame_area=frame_area
+        )
+        self.assertEqual(state_fg, "grouped")
+        self.assertEqual(state_bg, "grouped")
+        self.assertGreater(q_fg, q_bg + 0.25)
 
 
 if __name__ == "__main__":
