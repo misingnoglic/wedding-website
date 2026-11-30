@@ -1,0 +1,205 @@
+'use client'
+
+import { useState } from 'react'
+import type { FeedFaceItem, FeedMediaItem, FeedTagItem, GuestDirectoryItem } from '@/lib/feedData'
+
+export default function PhotoTagOverlay({
+  media,
+  guestDirectory,
+  onTagAdded,
+  onTagRemoved,
+}: {
+  media: FeedMediaItem
+  guestDirectory: GuestDirectoryItem[]
+  onTagAdded: (mediaId: string, tag: FeedTagItem) => void
+  onTagRemoved: (mediaId: string, guestId: string, faceId: string | null) => void
+}) {
+  const [activeFace, setActiveFace] = useState<FeedFaceItem | null>(null)
+  const [manualOpen, setManualOpen] = useState(false)
+  const [search, setSearch] = useState('')
+  const [undoInfo, setUndoInfo] = useState<{
+    mediaId: string
+    guestId: string
+    guestName: string
+    faceId: string | null
+  } | null>(null)
+
+  const tagByFaceId = new Map(
+    media.tags.filter((t) => t.faceId).map((t) => [t.faceId!, t])
+  )
+
+  const filteredGuests = search.trim()
+    ? guestDirectory
+        .filter((g) => g.name.toLowerCase().includes(search.toLowerCase().trim()))
+        .slice(0, 6)
+    : guestDirectory.slice(0, 6)
+
+  async function assignTag(guestId: string, faceId: string | null) {
+    const res = await fetch('/api/feed/tags', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mediaId: media.id, guestId, faceId }),
+    })
+    if (res.ok) {
+      const data = (await res.json()) as { tag: FeedTagItem }
+      onTagAdded(media.id, data.tag)
+      setActiveFace(null)
+      setManualOpen(false)
+      setSearch('')
+      setUndoInfo(null)
+    }
+  }
+
+  async function removeTag(tag: FeedTagItem) {
+    const res = await fetch('/api/feed/tags', {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mediaId: media.id, guestId: tag.guestId }),
+    })
+    if (res.ok) {
+      onTagRemoved(media.id, tag.guestId, tag.faceId)
+      setUndoInfo({
+        mediaId: media.id,
+        guestId: tag.guestId,
+        guestName: tag.guestName,
+        faceId: tag.faceId,
+      })
+    }
+  }
+
+  return (
+    <div className="w-full space-y-3">
+      {/* Image with clickable face boxes */}
+      <div className="relative inline-block mx-auto max-w-full">
+        {media.displayUrl && (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={media.displayUrl}
+            alt="Wedding photo"
+            className="max-h-[68vh] w-auto max-w-full rounded-lg object-contain mx-auto"
+          />
+        )}
+        {media.faces.map((face) => {
+          const tag = tagByFaceId.get(face.id)
+          return (
+            <button
+              key={face.id}
+              type="button"
+              onClick={() => {
+                setActiveFace(face)
+                setManualOpen(false)
+                setSearch('')
+              }}
+              style={{
+                left: `${face.boxX * 100}%`,
+                top: `${face.boxY * 100}%`,
+                width: `${face.boxW * 100}%`,
+                height: `${face.boxH * 100}%`,
+              }}
+              className={`absolute rounded-md border-2 transition-colors cursor-pointer ${
+                activeFace?.id === face.id
+                  ? 'border-sage bg-sage/15'
+                  : tag
+                    ? 'border-white/70 hover:border-sage'
+                    : 'border-amber-300/80 border-dashed hover:border-amber-200'
+              }`}
+              title={tag ? tag.guestName : 'Tap to tag'}
+            >
+              {tag && (
+                <span className="absolute -bottom-6 left-1/2 -translate-x-1/2 whitespace-nowrap px-2 py-0.5 rounded-full bg-black/75 text-white text-[11px] font-karla">
+                  {tag.guestName}
+                </span>
+              )}
+            </button>
+          )
+        })}
+      </div>
+
+      {/* Tag pills + manual "+ Tag someone" button */}
+      <div className="flex flex-wrap items-center justify-center gap-2">
+        {media.tags.map((t) => (
+          <span
+            key={t.id}
+            className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/15 text-white text-xs font-karla"
+          >
+            {t.guestName}
+            <button
+              type="button"
+              onClick={() => removeTag(t)}
+              className="text-white/70 hover:text-white cursor-pointer"
+              aria-label={`Remove ${t.guestName}`}
+            >
+              ✕
+            </button>
+          </span>
+        ))}
+        <button
+          type="button"
+          onClick={() => {
+            setManualOpen((v) => !v)
+            setActiveFace(null)
+            setSearch('')
+          }}
+          className="px-3 py-1 rounded-full bg-sage text-white text-xs font-karla hover:opacity-90 cursor-pointer"
+        >
+          + Tag someone
+        </button>
+      </div>
+
+      {/* Undo toast after removing a tag */}
+      {undoInfo && (
+        <div className="mx-auto max-w-sm bg-zinc-800 text-white rounded-xl px-4 py-2 flex items-center justify-between text-xs font-karla">
+          <span>Removed {undoInfo.guestName}</span>
+          <button
+            type="button"
+            onClick={() => assignTag(undoInfo.guestId, undoInfo.faceId)}
+            className="text-sage font-semibold hover:underline cursor-pointer"
+          >
+            Undo
+          </button>
+        </div>
+      )}
+
+      {/* Tag picker popover (for a tapped face OR manual tag-without-face) */}
+      {(activeFace || manualOpen) && (
+        <div className="mx-auto max-w-sm bg-white rounded-xl p-3.5 text-left space-y-2.5 shadow-xl">
+          <div className="flex items-center justify-between">
+            <span className="font-sans text-xs uppercase tracking-wider text-zinc-600">
+              {activeFace ? 'Who is this face?' : 'Tag someone in this item'}
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setActiveFace(null)
+                setManualOpen(false)
+              }}
+              className="text-xs text-zinc-400 hover:text-black cursor-pointer"
+            >
+              ✕
+            </button>
+          </div>
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search guest name..."
+            autoFocus
+            className="w-full px-3 py-1.5 rounded-lg border border-zinc-200 font-karla text-sm text-black"
+          />
+          <div className="flex flex-wrap gap-1.5">
+            {filteredGuests.map((g) => (
+              <button
+                key={g.id}
+                type="button"
+                onClick={() => assignTag(g.id, activeFace?.id ?? null)}
+                className="px-2.5 py-1 rounded-full bg-zinc-100 hover:bg-sage hover:text-white text-xs font-karla text-black cursor-pointer"
+              >
+                {g.name}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}

@@ -1,9 +1,11 @@
 'use client'
 
 import { useRef, useState } from 'react'
-import type { FeedMediaItem, FeedPostItem, GuestDirectoryItem } from '@/lib/feedData'
+import type { FeedMediaItem, FeedPostItem, FeedTagItem, GuestDirectoryItem } from '@/lib/feedData'
 import { eventLabel, WEDDING_EVENTS } from '@/lib/feedEvents'
 import { useUploadManager } from '@/app/components/UploadManagerProvider'
+import WhosInThisPanel from './WhosInThisPanel'
+import PhotoTagOverlay from './PhotoTagOverlay'
 
 interface PartyGuest {
   id: string
@@ -59,6 +61,7 @@ export default function FeedClient({
 
   // Lightbox state
   const [lightbox, setLightbox] = useState<{ post: FeedPostItem; mediaIndex: number } | null>(null)
+  const [recentUploadMediaIds, setRecentUploadMediaIds] = useState<string[]>([])
 
   // Per-post comment drafts
   const [commentDrafts, setCommentDrafts] = useState<Record<string, string>>({})
@@ -108,8 +111,9 @@ export default function FeedClient({
       event: eventToSend,
       postedByGuestId: activeGuest.id,
       originalQuality,
-      onPostCreated: (newPost) => {
+      onPostCreated: (newPost, mediaIds) => {
         setPosts((prev) => [newPost, ...prev.filter((p) => p.id !== newPost.id)])
+        setRecentUploadMediaIds(mediaIds)
       },
     })
   }
@@ -203,6 +207,30 @@ export default function FeedClient({
     } finally {
       setLoadingMore(false)
     }
+  }
+
+  function handleTagAdded(mediaId: string, tag: FeedTagItem) {
+    const updatePost = (p: FeedPostItem): FeedPostItem => ({
+      ...p,
+      media: p.media.map((m) =>
+        m.id === mediaId
+          ? { ...m, tags: [...m.tags.filter((t) => t.guestId !== tag.guestId), tag] }
+          : m
+      ),
+    })
+    setPosts((prev) => prev.map(updatePost))
+    setLightbox((prev) => (prev ? { ...prev, post: updatePost(prev.post) } : null))
+  }
+
+  function handleTagRemoved(mediaId: string, guestId: string) {
+    const updatePost = (p: FeedPostItem): FeedPostItem => ({
+      ...p,
+      media: p.media.map((m) =>
+        m.id === mediaId ? { ...m, tags: m.tags.filter((t) => t.guestId !== guestId) } : m
+      ),
+    })
+    setPosts((prev) => prev.map(updatePost))
+    setLightbox((prev) => (prev ? { ...prev, post: updatePost(prev.post) } : null))
   }
 
   // First-visit "Who's posting?" prompt for multi-guest parties
@@ -397,6 +425,15 @@ export default function FeedClient({
           <strong className="text-zinc-700">Photos here are tagged automatically.</strong> Face recognition matches guests in photos so everyone can find theirs. You can fix or remove a tag anytime. Only logged-in guests can see Photo Feed.
         </p>
       </form>
+
+      {/* Post-upload "What your photos did" & "Who's in this?" */}
+      {recentUploadMediaIds.length > 0 && (
+        <WhosInThisPanel
+          mediaIds={recentUploadMediaIds}
+          guestDirectory={guestDirectory}
+          onDismiss={() => setRecentUploadMediaIds([])}
+        />
+      )}
 
       {/* Pinned posts row (up to 3) */}
       {pinnedPosts.length > 0 && (
@@ -729,12 +766,12 @@ export default function FeedClient({
               </div>
             </div>
 
-            {lightbox.post.media[lightbox.mediaIndex]?.displayUrl && (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img
-                src={lightbox.post.media[lightbox.mediaIndex].displayUrl ?? ''}
-                alt={lightbox.post.caption || 'Wedding photo'}
-                className="max-h-[78vh] w-auto max-w-full rounded-lg object-contain"
+            {lightbox.post.media[lightbox.mediaIndex] && (
+              <PhotoTagOverlay
+                media={lightbox.post.media[lightbox.mediaIndex]}
+                guestDirectory={guestDirectory}
+                onTagAdded={handleTagAdded}
+                onTagRemoved={handleTagRemoved}
               />
             )}
 
