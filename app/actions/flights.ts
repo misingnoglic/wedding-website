@@ -77,8 +77,9 @@ export async function refreshFlightFromAirline(flightId: string): Promise<Result
   const admin = await getAuthenticatedAdmin()
 
   try {
-    const { changes } = await refreshFlightAndRecord(flightId, `${admin.name} (Admin)`)
+    const { result, changes } = await refreshFlightAndRecord(flightId, `${admin.name} (Admin)`)
     revalidatePath('/admin')
+    if (result.status === 'ERROR') return { error: result.note || 'The airline lookup failed.' }
     return { message: changes ? `Changed: ${changes}` : 'No change' }
   } catch (error) {
     console.error('Flight refresh error:', error)

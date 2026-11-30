@@ -117,7 +117,7 @@ export async function refreshFlight(flightId: string, options?: { crossCheck?: b
  * the airline's times or the status changed (e.g. FOUND becoming NOT_FOUND after a renumbering).
  */
 export async function refreshFlightAndRecord(flightId: string, actorName: string) {
-  const { before, flight } = await refreshFlight(flightId, { crossCheck: true })
+  const { result, before, flight } = await refreshFlight(flightId, { crossCheck: true })
   const changes = airlineChanges(before, flight)
   if (changes) {
     await logAuditEvent({
@@ -128,7 +128,7 @@ export async function refreshFlightAndRecord(flightId: string, actorName: string
       details: { flightId, apiNote: flight.apiNote },
     })
   }
-  return { flight, changes }
+  return { result, flight, changes }
 }
 
 /**
