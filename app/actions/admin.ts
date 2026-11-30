@@ -148,6 +148,7 @@ export async function updateFamilyAdmin(prevState: unknown, formData: FormData) 
   const password = rawPassword.trim()
   const isAdmin = formData.get('isAdmin') === 'true' || formData.get('isAdmin') === 'on'
   const isRehearsalDinnerInvited = formData.get('isRehearsalDinnerInvited') === 'true' || formData.get('isRehearsalDinnerInvited') === 'on'
+  const persianTime = formData.get('persianTime') === 'true' || formData.get('persianTime') === 'on'
 
   if (!familyId) {
     return { error: 'Missing family ID.' }
@@ -186,6 +187,7 @@ export async function updateFamilyAdmin(prevState: unknown, formData: FormData) 
         password,
         isAdmin,
         isRehearsalDinnerInvited,
+        persianTime,
       },
     })
 
@@ -200,6 +202,7 @@ export async function updateFamilyAdmin(prevState: unknown, formData: FormData) 
     revalidatePath('/admin')
     revalidatePath('/rsvp')
     revalidatePath('/account')
+    revalidatePath('/itinerary')
 
     return { success: true, message: `Successfully updated "${name}"!` }
   } catch (error) {

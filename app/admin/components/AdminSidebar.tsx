@@ -1,5 +1,6 @@
 'use client'
 
+import Link from 'next/link'
 import { TabType } from '../types'
 
 interface AdminSidebarProps {
@@ -113,6 +114,15 @@ export default function AdminSidebar({ activeTab, setActiveTab, counts, isOpen, 
               </button>
             )
           })}
+          <Link
+            href="/admin/itinerary"
+            className="w-full flex items-center gap-3 px-4 py-3 rounded-2xl text-zinc-500 hover:bg-zinc-100/80 hover:text-black transition-all duration-300 group"
+          >
+            <svg className="w-5 h-5 text-zinc-400 group-hover:text-black" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
+            </svg>
+            <span className="text-sm font-sans tracking-wide">Itinerary ↗</span>
+          </Link>
         </nav>
         
         <div className="p-4 border-t border-zinc-200/50">

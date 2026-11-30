@@ -54,6 +54,7 @@ export default function ActivityLogTab({ auditEvents }: ActivityLogTabProps) {
           'GUEST_UPDATED',
           'GUEST_DELETED',
           'ADMIN_IMPERSONATION',
+          'ITINERARY_UPDATED',
         ].includes(ev.eventType)
       }
       if (activityFilter === 'auth') {

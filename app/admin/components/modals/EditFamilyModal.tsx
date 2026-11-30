@@ -106,6 +106,19 @@ export default function EditFamilyModal({
             </label>
           </div>
 
+          <div className="flex items-center gap-2">
+            <input
+              type="checkbox"
+              id={`edit-persian-${family.id}`}
+              name="persianTime"
+              className="accent-sage w-4 h-4 rounded cursor-pointer"
+              defaultChecked={family.persianTime}
+            />
+            <label htmlFor={`edit-persian-${family.id}`} className="text-xs text-zinc-700 cursor-pointer select-none">
+              Persian Time (itinerary shows earlier start times)
+            </label>
+          </div>
+
           <div className="flex justify-end gap-3 pt-4 border-t border-zinc-100">
             <button
               type="button"

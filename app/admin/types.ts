@@ -41,6 +41,7 @@ export type FamilyWithGuests = {
   password: string
   isAdmin: boolean
   isRehearsalDinnerInvited: boolean
+  persianTime: boolean
   hasLoggedIn: boolean
   passwordUpdatedAt: Date | string | null
   createdAt: Date | string
