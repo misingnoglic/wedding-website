@@ -59,31 +59,36 @@ export function signMuxToken(
   return `${signingInput}.${base64url(signature)}`
 }
 
-export async function createMuxDirectUpload(options: { corsOrigin: string; passthrough: string }) {
+// Have Mux pull the original video directly from a signed R2 GET URL so the true
+// iPhone original (including 4K/HDR) is preserved in R2 and never buffered through Vercel.
+export async function createMuxAssetFromR2Url(options: {
+  inputUrl: string
+  passthrough: string
+}) {
   const mux = getMuxClient()
   const playbackPolicy: Array<'signed' | 'public'> = hasMuxSigningKeys()
     ? ['signed']
     : ['public']
 
-  const upload = await mux.video.uploads.create({
-    cors_origin: options.corsOrigin,
-    new_asset_settings: {
-      playback_policy: playbackPolicy,
-      video_quality: 'basic',
-      passthrough: options.passthrough,
-      static_renditions: [{ resolution: '1080p' }],
-    },
+  const asset = await mux.video.assets.create({
+    inputs: [{ url: options.inputUrl }],
+    playback_policy: playbackPolicy,
+    video_quality: 'basic',
+    passthrough: options.passthrough,
   })
 
   return {
-    muxUploadId: upload.id,
-    uploadUrl: upload.url,
+    muxAssetId: asset.id,
+    muxPlaybackId: asset.playback_ids?.[0]?.id ?? null,
   }
 }
 
 export function verifyMuxWebhookSignature(rawBody: string, sigHeader: string | null): boolean {
   const secret = process.env.MUX_WEBHOOK_SECRET
-  if (!secret) return true // Allow unverified testing only when secret isn't configured yet
+  if (!secret) {
+    // Fail closed in production so forged webhook requests can never be accepted
+    return process.env.NODE_ENV !== 'production'
+  }
   if (!sigHeader) return false
 
   const parts = Object.fromEntries(

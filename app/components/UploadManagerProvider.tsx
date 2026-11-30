@@ -8,7 +8,6 @@ import {
   useRef,
   useState,
 } from 'react'
-import { createUpload } from '@mux/upchunk'
 import { hashFileSha256, preparePhotoForUpload, type PreparedPhoto } from '@/lib/clientResize'
 import type { FeedPostItem } from '@/lib/feedData'
 
@@ -17,16 +16,92 @@ function isVideoFile(file: File): boolean {
   return /\.(mp4|mov|m4v|webm|hevc)$/i.test(file.name)
 }
 
-function uploadVideoViaUpchunk(file: File, endpoint: string): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const upload = createUpload({
-      endpoint,
-      file,
-      chunkSize: 5120, // 5 MB chunks — resumable on resort Wi-Fi
-    })
-    upload.on('success', () => resolve())
-    upload.on('error', (err) => reject(err.detail ?? new Error('Video upload failed')))
+async function uploadVideoToR2Multipart(file: File): Promise<{
+  mediaId: string
+  r2Key: string
+  muxAssetId: string | null
+  muxPlaybackId: string | null
+}> {
+  const startRes = await fetch('/api/feed/video-upload/start', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      filename: file.name,
+      mimeType: file.type || 'video/mp4',
+    }),
   })
+  if (!startRes.ok) throw new Error('Could not start video upload')
+  const { mediaId, r2Key, uploadId, partSize } = (await startRes.json()) as {
+    mediaId: string
+    r2Key: string
+    uploadId: string
+    partSize: number
+  }
+
+  const totalParts = Math.max(1, Math.ceil(file.size / partSize))
+  const parts: Array<{ PartNumber: number; ETag: string }> = new Array(totalParts)
+  let nextPart = 0
+
+  try {
+    const uploadPartWorker = async () => {
+      while (true) {
+        const idx = nextPart++
+        if (idx >= totalParts) break
+        const partNumber = idx + 1
+        const chunk = file.slice(idx * partSize, Math.min(file.size, (idx + 1) * partSize))
+
+        let etag: string | null = null
+        let lastErr: unknown = null
+        for (let attempt = 1; attempt <= 3; attempt++) {
+          try {
+            const urlRes = await fetch('/api/feed/video-upload/part-url', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ r2Key, uploadId, partNumber }),
+            })
+            if (!urlRes.ok) throw new Error('Could not sign part URL')
+            const { uploadUrl } = (await urlRes.json()) as { uploadUrl: string }
+
+            const putRes = await fetch(uploadUrl, { method: 'PUT', body: chunk })
+            if (!putRes.ok) throw new Error(`Part ${partNumber} failed (${putRes.status})`)
+            etag = putRes.headers.get('etag') || putRes.headers.get('ETag')
+            if (!etag) throw new Error('Missing ETag header from R2 (check R2 CORS ExposeHeaders)')
+            break
+          } catch (err) {
+            lastErr = err
+            if (attempt < 3) {
+              await new Promise((r) => setTimeout(r, 800 * attempt * attempt))
+            }
+          }
+        }
+        if (!etag) throw lastErr ?? new Error(`Part ${partNumber} failed`)
+        parts[idx] = { PartNumber: partNumber, ETag: etag }
+      }
+    }
+
+    const concurrency = Math.min(3, totalParts)
+    await Promise.all(Array.from({ length: concurrency }, () => uploadPartWorker()))
+
+    const completeRes = await fetch('/api/feed/video-upload/complete', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mediaId, r2Key, uploadId, parts }),
+    })
+    if (!completeRes.ok) throw new Error('Could not finalize video upload')
+    return (await completeRes.json()) as {
+      mediaId: string
+      r2Key: string
+      muxAssetId: string | null
+      muxPlaybackId: string | null
+    }
+  } catch (err) {
+    await fetch('/api/feed/video-upload/complete', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ r2Key, uploadId, abort: true }),
+    }).catch(() => {})
+    throw err
+  }
 }
 
 const ORIGINAL_QUALITY_KEY = 'wedding_original_quality'
@@ -242,7 +317,8 @@ export default function UploadManagerProvider({ children }: { children: React.Re
           mediaId: string
           kind: 'photo' | 'video'
           r2OriginalKey?: string | null
-          muxUploadId?: string | null
+          muxAssetId?: string | null
+          muxPlaybackId?: string | null
           originalFilename: string
           mimeType: string
           fileSizeBytes: number
@@ -310,22 +386,18 @@ export default function UploadManagerProvider({ children }: { children: React.Re
           await Promise.all(Array.from({ length: concurrency }, () => photoWorker()))
         }
 
-        // Upload videos sequentially via Mux Direct Upload (UpChunk handles chunked retries)
+        // Upload original videos to R2 via resumable multipart chunks, then Mux pulls from R2
         for (let vIdx = 0; vIdx < videoFiles.length; vIdx++) {
           const file = videoFiles[vIdx]
           try {
-            const res = await fetch('/api/feed/video-upload-url', { method: 'POST' })
-            if (!res.ok) throw new Error('Could not start video upload')
-            const { mediaId, muxUploadId, uploadUrl } = (await res.json()) as {
-              mediaId: string
-              muxUploadId: string
-              uploadUrl: string
-            }
-            await uploadVideoViaUpchunk(file, uploadUrl)
+            const { mediaId, r2Key, muxAssetId, muxPlaybackId } =
+              await uploadVideoToR2Multipart(file)
             uploaded[prepared.length + vIdx] = {
               mediaId,
               kind: 'video',
-              muxUploadId,
+              r2OriginalKey: r2Key,
+              muxAssetId,
+              muxPlaybackId,
               originalFilename: file.name,
               mimeType: file.type || 'video/mp4',
               fileSizeBytes: file.size,
