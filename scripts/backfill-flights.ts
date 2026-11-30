@@ -64,12 +64,9 @@ async function main() {
   if (unusable.length) console.log(`\nCan't link (needs both a flight number and a date):\n  ${unusable.join('\n  ')}`)
   if (!APPLY) return
 
-  let linked = 0
-  for (const g of guests) {
-    await db.$transaction((tx) => linkGuestFlights(tx, g.id, g))
-    linked++
-  }
-  console.log(`\nLinked ${linked} guests`)
+  for (const g of guests) await db.$transaction((tx) => linkGuestFlights(tx, g.id, g))
+  const linked = await db.guest.count({ where: { OR: [{ arrivalFlightId: { not: null } }, { departureFlightId: { not: null } }] } })
+  console.log(`\n${linked} of ${guests.length} guests are linked to at least one flight`)
   if (!LOOKUP) return
 
   const toLookUp = await db.flight.findMany({
