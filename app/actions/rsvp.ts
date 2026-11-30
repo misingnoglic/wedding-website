@@ -6,6 +6,8 @@ import { redirect } from 'next/navigation'
 import { after } from 'next/server'
 import { db } from '@/lib/db'
 import { logAuditEvent } from '@/lib/audit'
+import { linkGuestFlights, lookUpFlightsAfterResponse } from '@/lib/flightData'
+import { flightLinksStale } from '@/lib/flights'
 import { formatPhoneNumber } from '@/lib/phone'
 import {
   normalizeDietaryRestrictions,
@@ -391,6 +393,7 @@ export async function updateRsvp(prevState: unknown, formData: FormData) {
 
     const guestChanges: string[] = []
     const guestAttendanceChanges: string[] = []
+    const flightsToLookUp: string[] = []
 
     // Perform a transaction to update all valid guests
     await db.$transaction(async (tx) => {
@@ -516,8 +519,12 @@ export async function updateRsvp(prevState: unknown, formData: FormData) {
             songRequests,
           },
         })
+
+        const flights = { arrivalFlightNumber, arrivalDate, departureFlightNumber, departureDate }
+        if (flightLinksStale(prev, flights)) flightsToLookUp.push(...(await linkGuestFlights(tx, guestId, flights)))
       }
     })
+    lookUpFlightsAfterResponse(flightsToLookUp)
 
     // If no fields actually changed, skip audit logging to eliminate autosave duplicate noise!
     if (guestChanges.length > 0) {

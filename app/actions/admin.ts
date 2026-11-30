@@ -7,6 +7,7 @@ import { after } from 'next/server'
 import { db } from '@/lib/db'
 import { getAuthenticatedAdmin } from '@/lib/auth'
 import { logAuditEvent } from '@/lib/audit'
+import { linkGuestFlights, lookUpFlightsAfterResponse } from '@/lib/flightData'
 import { IMPERSONATION_COOKIE } from '@/lib/analytics'
 import { getRequestContext, recordServerEvent } from '@/lib/analyticsServer'
 import { formatPhoneNumber } from '@/lib/phone'
@@ -364,28 +365,33 @@ export async function updateGuestAdmin(prevState: unknown, formData: FormData) {
       return { error: 'Guest not found.' }
     }
 
-    const updated = await db.guest.update({
-      where: { id: guestId },
-      data: {
-        title,
-        name,
-        email,
-        phoneNumber,
-        isAttendingWedding,
-        isAttendingWelcome,
-        isAttendingRehearsalDinner,
-        predictedIsAttendingWedding,
-        predictedIsAttendingWelcome,
-        predictedIsAttendingRehearsalDinner,
-        dietaryRestrictions,
-        arrivalFlightNumber,
-        arrivalDate,
-        departureFlightNumber,
-        departureDate,
-        hotelName,
-        songRequests,
-      },
+    const flights = { arrivalFlightNumber, arrivalDate, departureFlightNumber, departureDate }
+    const { updated, flightsToLookUp } = await db.$transaction(async (tx) => {
+      const updated = await tx.guest.update({
+        where: { id: guestId },
+        data: {
+          title,
+          name,
+          email,
+          phoneNumber,
+          isAttendingWedding,
+          isAttendingWelcome,
+          isAttendingRehearsalDinner,
+          predictedIsAttendingWedding,
+          predictedIsAttendingWelcome,
+          predictedIsAttendingRehearsalDinner,
+          dietaryRestrictions,
+          arrivalFlightNumber,
+          arrivalDate,
+          departureFlightNumber,
+          departureDate,
+          hotelName,
+          songRequests,
+        },
+      })
+      return { updated, flightsToLookUp: await linkGuestFlights(tx, guestId, flights) }
     })
+    lookUpFlightsAfterResponse(flightsToLookUp)
 
     const weddingStatusText = isAttendingWedding === true ? 'Attending' : isAttendingWedding === false ? 'Declined' : 'Pending'
     const welcomeStatusText = isAttendingWelcome === true ? 'Attending' : isAttendingWelcome === false ? 'Declined' : 'Pending'
@@ -407,7 +413,9 @@ export async function updateGuestAdmin(prevState: unknown, formData: FormData) {
         dietaryRestrictions,
         hotelName,
         arrivalFlightNumber,
+        arrivalDate,
         departureFlightNumber,
+        departureDate,
       }),
     })
 
