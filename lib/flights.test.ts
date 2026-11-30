@@ -10,7 +10,7 @@ import {
   originUtcOffset,
   ReportRecord,
   resolveFlightTimes,
-  shuttleWindows,
+  timeWindows,
   sourceLabel,
   unusableFlightEntries,
 } from './flights'
@@ -200,7 +200,7 @@ const board = (direction: string, date: string, departTime: string | null, arriv
   guests: Array(guests).fill(null),
 })
 
-test('shuttleWindows: arrivals by day, then 45-minute windows of SJD landing time', () => {
+test('timeWindows: arrivals by day, then 45-minute windows of SJD landing time', () => {
   const a = board('ARRIVAL', '2026-12-09', '08:50', '10:53', 2)
   const b = board('ARRIVAL', '2026-12-09', '07:00', '11:38') // 45 minutes after a: same window
   const c = board('ARRIVAL', '2026-12-09', '07:00', '11:39') // 46 minutes after a: next window
@@ -208,7 +208,7 @@ test('shuttleWindows: arrivals by day, then 45-minute windows of SJD landing tim
   const unknown = board('ARRIVAL', '2026-12-09', null, null, 3)
   const redEye = board('ARRIVAL', '2026-12-08', '23:30', '06:10', 1, '2026-12-08') // the guest's date, the landing date, wins
   const nextDay = board('ARRIVAL', '2026-12-10', '09:00', '10:00')
-  const days = shuttleWindows([d, unknown, c, nextDay, a, redEye, b])
+  const days = timeWindows([d, unknown, c, nextDay, a, redEye, b])
   assert.deepEqual(
     days.map((day) => [day.date, day.windows.map((w) => [w.start, w.end, w.flights.length, w.headcount])]),
     [
@@ -227,8 +227,8 @@ test('shuttleWindows: arrivals by day, then 45-minute windows of SJD landing tim
   assert.deepEqual(days[1].windows[0].flights, [a, b])
 })
 
-test('shuttleWindows: departures go by SJD takeoff time', () => {
-  const days = shuttleWindows([board('DEPARTURE', '2026-12-13', '14:00', '19:30'), board('DEPARTURE', '2026-12-13', '13:30', '16:00')])
+test('timeWindows: departures go by SJD takeoff time', () => {
+  const days = timeWindows([board('DEPARTURE', '2026-12-13', '14:00', '19:30'), board('DEPARTURE', '2026-12-13', '13:30', '16:00')])
   assert.deepEqual(days.map((d) => d.windows.map((w) => [w.start, w.end])), [[['13:30', '14:00']]])
 })
 

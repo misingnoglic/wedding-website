@@ -2,7 +2,7 @@
 
 import { useMemo, type ReactNode } from 'react'
 import type { FlightBoard, FlightOnBoard } from '@/lib/flightData'
-import { attentionReasons, caboTime, shuttleWindows, type Attention } from '@/lib/flights'
+import { attentionReasons, caboTime, timeWindows, type Attention } from '@/lib/flights'
 import { formatDate, formatTime, formatTimeRange } from '@/lib/itinerary'
 import { AuditEventItem, FlatGuest } from '../../types'
 import FlightCard, { shortDate } from '../travel/FlightCard'
@@ -62,7 +62,7 @@ export default function TravelTab({ guests, flights, airlineChanges, onOpenEditG
         </p>
       </div>
       {list.length === 0 && <p className="text-xs font-karla text-zinc-400 py-4 text-center">No flights entered yet.</p>}
-      {shuttleWindows(list).map((day) => (
+      {timeWindows(list).map((day) => (
         <section key={day.date} className="space-y-3">
           <h4 className="text-sm font-semibold font-sans text-black">
             {formatDate(day.date)}{' '}

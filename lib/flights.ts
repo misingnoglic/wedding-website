@@ -221,9 +221,9 @@ export interface BoardFlight {
 export const caboTime = (f: BoardFlight) =>
   f.direction === 'ARRIVAL' ? { date: f.times.arriveDate ?? f.date, time: f.times.arriveTime } : { date: f.date, time: f.times.departTime }
 
-export const SHUTTLE_WINDOW_MINUTES = 45
+export const TIME_WINDOW_MINUTES = 45
 
-/** Flights at SJD within SHUTTLE_WINDOW_MINUTES of the window's first one; start null holds flights with no known time */
+/** Flights at SJD within TIME_WINDOW_MINUTES of the window's first one; start null holds flights with no known time */
 export interface TimeWindow<T> {
   start: string | null
   end: string | null
@@ -233,8 +233,8 @@ export interface TimeWindow<T> {
 
 const minutes = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5))
 
-/** Flights by Cabo day, then into shuttle windows by their SJD time */
-export function shuttleWindows<T extends BoardFlight>(flights: T[]): { date: string; windows: TimeWindow<T>[] }[] {
+/** Flights by Cabo day, then into TIME_WINDOW_MINUTES windows by their SJD time */
+export function timeWindows<T extends BoardFlight>(flights: T[]): { date: string; windows: TimeWindow<T>[] }[] {
   const days = new Map<string, T[]>()
   for (const f of flights) {
     const { date } = caboTime(f)
@@ -248,7 +248,7 @@ export function shuttleWindows<T extends BoardFlight>(flights: T[]): { date: str
       for (const f of timed) {
         const time = caboTime(f).time!
         const last = windows.at(-1)
-        if (last && minutes(time) - minutes(last.start!) <= SHUTTLE_WINDOW_MINUTES) {
+        if (last && minutes(time) - minutes(last.start!) <= TIME_WINDOW_MINUTES) {
           last.flights.push(f)
           last.end = time
         } else {
