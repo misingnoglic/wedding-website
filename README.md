@@ -96,6 +96,21 @@ npx prisma migrate diff \
 A down script can't bring back data that a dropped column or table held. That's
 what the backup in step 3 is for.
 
+## Daily flight check
+
+`vercel.json` runs `/api/cron/refresh-flights` once a day (14:17 UTC, 7:17 AM in
+Cabo). It looks up again every flight with guests on it from today through
+three days ahead, and records a "Flight Updated" audit event whenever the
+airline's times or status change; the admin Travel tab lists the recent ones.
+
+Set `CRON_SECRET` in Vercel to a random string (e.g. `openssl rand -hex 32`).
+Vercel Cron sends it as `Authorization: Bearer $CRON_SECRET`, and the route
+answers 401 without it. To run it by hand:
+
+```bash
+curl -H "Authorization: Bearer $CRON_SECRET" https://<your-domain>/api/cron/refresh-flights
+```
+
 ## Learn More
 
 To learn more about Next.js, take a look at the following resources:
