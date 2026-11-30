@@ -16,7 +16,7 @@ const COURSES: Course[] = [
     dishes: [
       { name: 'Beef lasagna, béchamel, asadero and mozzarella cheese, roasted tomatoes' },
       { name: 'Spiced chipotle and olive salmon empanadas', diet: ['DF'] },
-      { name: 'Eggplant and pumpkin ratatouille, pomodoro sauce, Grana Padano', diet: ['DF', 'GF'] },
+      { name: 'Eggplant and pumpkin ratatouille, pomodoro sauce, Grana Padano', diet: ['GF'] },
       { name: 'Shrimp, mussel and chicken paella, artichoke, vegetables and lemon wedge', diet: ['GF'] },
       { name: 'Grilled organic vegetables with traditional chimichurri', diet: ['DF', 'GF', 'VG'] },
     ],

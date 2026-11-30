@@ -3,9 +3,12 @@
 import { cookies } from 'next/headers'
 import { revalidatePath } from 'next/cache'
 import { redirect } from 'next/navigation'
+import { after } from 'next/server'
 import { db } from '@/lib/db'
 import { getAuthenticatedAdmin } from '@/lib/auth'
 import { logAuditEvent } from '@/lib/audit'
+import { IMPERSONATION_COOKIE } from '@/lib/analytics'
+import { getRequestContext, recordServerEvent } from '@/lib/analyticsServer'
 import { formatPhoneNumber } from '@/lib/phone'
 import {
   normalizeDietaryRestrictions,
@@ -584,6 +587,22 @@ export async function impersonateFamilyAdmin(formDataOrFamilyId: FormData | stri
     maxAge: 60 * 60 * 24 * 365,
     path: '/',
   })
+
+  // Flag this device as an admin's, so pages viewed while impersonating don't count as the family's
+  cookieStore.set(IMPERSONATION_COOKIE, admin.id, {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === 'production',
+    sameSite: 'lax',
+    maxAge: 60 * 60 * 24 * 365,
+    path: '/',
+  })
+  const analyticsCtx = await getRequestContext()
+  after(() =>
+    recordServerEvent(
+      { ...analyticsCtx, isAdmin: true },
+      { type: 'impersonation', familyId: targetFamily.id, label: `${admin.name} viewed as ${targetFamily.name}`, data: { adminFamilyId: admin.id } }
+    )
+  )
 
   await logAuditEvent({
     familyId: targetFamily.id,

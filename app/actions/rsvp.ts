@@ -18,6 +18,8 @@ import {
   parseRsvpAnswer,
 } from '@/lib/guestFields'
 import { sendAdminPushNotification } from '@/lib/push'
+import { closestCode, IMPERSONATION_COOKIE } from '@/lib/analytics'
+import { getRequestContext, linkVisitorToFamily, recordServerEvent } from '@/lib/analyticsServer'
 import { Redis } from '@upstash/redis'
 import { Ratelimit } from '@upstash/ratelimit'
 
@@ -52,6 +54,10 @@ export async function loginFamily(prevState: unknown, formData: FormData) {
     return { error: 'Please enter a password' }
   }
 
+  // Who is trying (device, current cookie), captured before the login changes anything
+  const analyticsCtx = await getRequestContext()
+  const attemptPath = redirectUrl
+
   if (ratelimit15m && ratelimit1h) {
     const headersList = await headers()
     const ip = headersList.get('x-forwarded-for') || headersList.get('x-real-ip') || '127.0.0.1'
@@ -63,6 +69,7 @@ export async function loginFamily(prevState: unknown, formData: FormData) {
       const diffMinutes = Math.ceil((resetDate.getTime() - Date.now()) / (1000 * 60))
       const hours = Math.floor(diffMinutes / 60)
       const mins = diffMinutes % 60
+      after(() => recordServerEvent(analyticsCtx, { type: 'login_rate_limited', label: password.slice(0, 100), data: { window: '1h', attempt: password.slice(0, 100) }, path: attemptPath }))
       return { error: `Too many login attempts. Please try again in ${hours > 0 ? `${hours} hr ` : ''}${mins} min.` }
     }
 
@@ -71,6 +78,7 @@ export async function loginFamily(prevState: unknown, formData: FormData) {
     if (!res15m.success) {
       const resetDate = new Date(res15m.reset)
       const diffMinutes = Math.ceil((resetDate.getTime() - Date.now()) / (1000 * 60))
+      after(() => recordServerEvent(analyticsCtx, { type: 'login_rate_limited', label: password.slice(0, 100), data: { window: '15m', attempt: password.slice(0, 100) }, path: attemptPath }))
       return { error: `Too many login attempts. Please try again in ${diffMinutes} minute${diffMinutes > 1 ? 's' : ''}.` }
     }
   }
@@ -103,6 +111,7 @@ export async function loginFamily(prevState: unknown, formData: FormData) {
         timestamp: new Date().toISOString(),
       },
     })
+    after(() => recordServerEvent(analyticsCtx, { type: 'login_failed', label: password.slice(0, 100), data: { attempt: password.slice(0, 100), reason: 'sql_injection' }, path: attemptPath }))
     await new Promise((resolve) => setTimeout(resolve, 2000))
     return { error: 'Nice try 😉' }
   }
@@ -118,6 +127,25 @@ export async function loginFamily(prevState: unknown, formData: FormData) {
     })
 
     if (!family) {
+      // Remember the attempt and which invitation code it was closest to (a typo vs. a stranger)
+      after(async () => {
+        const families = await db.family.findMany({ select: { id: true, name: true, password: true } })
+        const near = closestCode(password, families)
+        await recordServerEvent(analyticsCtx, {
+          type: 'login_failed',
+          familyId: near?.family.id ?? null,
+          label: password.slice(0, 100),
+          data: {
+            attempt: password.slice(0, 100),
+            reason: 'no_match',
+            closestFamilyId: near?.family.id,
+            closestFamilyName: near?.family.name,
+            closestCode: near?.family.password,
+            distance: near?.distance,
+          },
+          path: attemptPath,
+        })
+      })
       // Artificial 2-second delay to slow down brute-force attacks on invalid passwords
       await new Promise((resolve) => setTimeout(resolve, 2000))
       return { error: 'Invalid password. Please check your invitation.' }
@@ -155,6 +183,15 @@ export async function loginFamily(prevState: unknown, formData: FormData) {
       )
     }
 
+    // A real login ends any admin impersonation on this device
+    cookieStore.delete(IMPERSONATION_COOKIE)
+    const firstLogin = !family.hasLoggedIn
+    after(async () => {
+      const ctx = { ...analyticsCtx, familyId: family.id, isAdmin: family.isAdmin, impersonatorId: null }
+      await recordServerEvent(ctx, { type: 'login', label: family.name, data: { firstLogin, redirectUrl }, path: attemptPath })
+      if (ctx.visitorId && !ctx.bot) await linkVisitorToFamily(ctx.visitorId, family.id, 'login').catch(() => {})
+    })
+
     await logAuditEvent({
       familyId: family.id,
       actorType: family.isAdmin ? 'ADMIN' : 'GUEST',
@@ -178,9 +215,13 @@ export async function logoutFamily(redirectUrlOrFormData?: string | FormData) {
     ? redirectUrlOrFormData
     : '/login'
 
+  const analyticsCtx = await getRequestContext()
+  after(() => recordServerEvent(analyticsCtx, { type: 'logout', data: { impersonating: !!analyticsCtx.impersonatorId } }))
+
   const cookieStore = await cookies()
   cookieStore.delete('rsvp_family_id')
   cookieStore.delete('user-is-nosy')
+  cookieStore.delete(IMPERSONATION_COOKIE)
   revalidatePath('/rsvp')
   revalidatePath('/account')
   redirect(redirectUrl)
