@@ -6,6 +6,7 @@ import {
   signR2ViewUrl,
 } from '@/lib/r2'
 import { createMuxAssetFromR2Url } from '@/lib/mux'
+import { signUploadTicket } from '@/lib/uploadTicket'
 
 export async function POST(req: Request) {
   const session = await getOptionalSessionIdentity()
@@ -42,9 +43,17 @@ export async function POST(req: Request) {
       passthrough: body.mediaId,
     })
 
+    const uploadTicket = signUploadTicket({
+      familyId: session.familyId,
+      mediaId: body.mediaId,
+      r2Key: body.r2Key,
+      kind: 'video',
+    })
+
     return NextResponse.json({
       mediaId: body.mediaId,
       r2Key: body.r2Key,
+      uploadTicket,
       muxAssetId,
       muxPlaybackId,
     })

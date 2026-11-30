@@ -69,6 +69,7 @@ export default function FeedClient({
   // Per-post comment drafts
   const [commentDrafts, setCommentDrafts] = useState<Record<string, string>>({})
   const [submittingComment, setSubmittingComment] = useState<Record<string, boolean>>({})
+  const [likeInFlight, setLikeInFlight] = useState<Record<string, boolean>>({})
 
   const activeGuest = partyGuests.find((g) => g.id === activeGuestId) ?? partyGuests[0] ?? null
   const needsGuestChoice = partyGuests.length > 1 && !activeGuestId
@@ -79,13 +80,21 @@ export default function FeedClient({
       activeBatch.phase === 'saving')
 
   async function selectPostingGuest(guestId: string) {
+    const previousGuestId = activeGuestId
     setActiveGuestId(guestId)
     setShowGuestSwitcher(false)
-    await fetch('/api/feed/posting-as', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ guestId }),
-    }).catch(() => {})
+    try {
+      const res = await fetch('/api/feed/posting-as', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ guestId }),
+      })
+      if (!res.ok) {
+        setActiveGuestId(previousGuestId)
+      }
+    } catch {
+      setActiveGuestId(previousGuestId)
+    }
   }
 
   function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
@@ -122,25 +131,54 @@ export default function FeedClient({
   }
 
   async function handleToggleLike(postId: string) {
+    if (likeInFlight[postId]) return
+    const target = posts.find((p) => p.id === postId)
+    if (!target) return
+
+    const prevLiked = target.likedByMe
+    const prevCount = target.likeCount
+    const nextLiked = !prevLiked
+
+    setLikeInFlight((prev) => ({ ...prev, [postId]: true }))
     setPosts((prev) =>
       prev.map((p) =>
         p.id === postId
           ? {
               ...p,
-              likedByMe: !p.likedByMe,
-              likeCount: p.likedByMe ? Math.max(0, p.likeCount - 1) : p.likeCount + 1,
+              likedByMe: nextLiked,
+              likeCount: nextLiked ? prevCount + 1 : Math.max(0, prevCount - 1),
             }
           : p
       )
     )
-    const res = await fetch(`/api/feed/posts/${postId}/like`, { method: 'POST' })
-    if (res.ok) {
-      const data = (await res.json()) as { liked: boolean; likeCount: number }
+    try {
+      const res = await fetch(`/api/feed/posts/${postId}/like`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ liked: nextLiked }),
+      })
+      if (res.ok) {
+        const data = (await res.json()) as { liked: boolean; likeCount: number }
+        setPosts((prev) =>
+          prev.map((p) =>
+            p.id === postId ? { ...p, likedByMe: data.liked, likeCount: data.likeCount } : p
+          )
+        )
+      } else {
+        setPosts((prev) =>
+          prev.map((p) =>
+            p.id === postId ? { ...p, likedByMe: prevLiked, likeCount: prevCount } : p
+          )
+        )
+      }
+    } catch {
       setPosts((prev) =>
         prev.map((p) =>
-          p.id === postId ? { ...p, likedByMe: data.liked, likeCount: data.likeCount } : p
+          p.id === postId ? { ...p, likedByMe: prevLiked, likeCount: prevCount } : p
         )
       )
+    } finally {
+      setLikeInFlight((prev) => ({ ...prev, [postId]: false }))
     }
   }
 
