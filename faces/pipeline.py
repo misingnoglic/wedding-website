@@ -123,14 +123,17 @@ def _parse_exif_taken_at(raw_bytes: bytes) -> dt.datetime | None:
     return None
 
 
-def _embed_tta(crop_bgr: np.ndarray) -> np.ndarray:
-    def _run(img_bgr: np.ndarray) -> np.ndarray:
+def _embed_tta_with_norm(crop_bgr: np.ndarray) -> tuple[np.ndarray, float]:
+    def _run_raw(img_bgr: np.ndarray) -> np.ndarray:
         blob = (
             (cv2.cvtColor(img_bgr, cv2.COLOR_BGR2RGB).astype(np.float32) - 127.5) / 127.5
         ).transpose(2, 0, 1)[None]
-        return l2_normalize(aura.run(None, {aura_input: blob})[0])
+        return np.asarray(aura.run(None, {aura_input: blob})[0], dtype=np.float32).flatten()
 
-    return combine_flip_tta(_run(crop_bgr), _run(cv2.flip(crop_bgr, 1)))
+    raw_orig = _run_raw(crop_bgr)
+    raw_flip = _run_raw(cv2.flip(crop_bgr, 1))
+    emb_norm = 0.5 * (float(np.linalg.norm(raw_orig)) + float(np.linalg.norm(raw_flip)))
+    return combine_flip_tta(raw_orig, raw_flip), emb_norm
 
 
 def _load_settings(cur) -> GroupingParams:
@@ -325,8 +328,16 @@ def process_media(media_id: str) -> dict:
             sharp = float(cv2.Laplacian(gray, cv2.CV_64F).var())
             det_score = float(f[14])
 
-            state, quality, reason = assess_face_quality(box, lm, det_score, bright, sharp)
-            emb = _embed_tta(crop) if state != "dismissed" else None
+            emb, emb_norm = _embed_tta_with_norm(crop)
+            state, quality, reason = assess_face_quality(
+                box,
+                lm,
+                det_score,
+                bright,
+                sharp,
+                emb_norm=emb_norm,
+                frame_area=float(w * h),
+            )
 
             norm_box = (
                 max(0.0, float(box[0]) / w),
