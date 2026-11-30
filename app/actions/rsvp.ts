@@ -5,6 +5,7 @@ import { revalidatePath } from 'next/cache'
 import { redirect } from 'next/navigation'
 import { after } from 'next/server'
 import { db } from '@/lib/db'
+import { createSession, deleteCurrentSession, getOptionalSessionIdentity } from '@/lib/auth'
 import { logAuditEvent } from '@/lib/audit'
 import { linkGuestFlights, lookUpFlightsAfterResponse } from '@/lib/flightData'
 import { flightLinksStale } from '@/lib/flights'
@@ -153,15 +154,9 @@ export async function loginFamily(prevState: unknown, formData: FormData) {
       return { error: 'Invalid password. Please check your invitation.' }
     }
 
-    // Set cookie, expiry in 1 year
+    // Create random-token session (and clear any legacy rsvp_family_id cookie)
+    await createSession(family.id)
     const cookieStore = await cookies()
-    cookieStore.set('rsvp_family_id', family.id, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: 'lax',
-      maxAge: 60 * 60 * 24 * 365, // 1 year
-      path: '/',
-    })
     cookieStore.set('user-is-nosy', 'true', {
       httpOnly: false,
       secure: process.env.NODE_ENV === 'production',
@@ -220,8 +215,8 @@ export async function logoutFamily(redirectUrlOrFormData?: string | FormData) {
   const analyticsCtx = await getRequestContext()
   after(() => recordServerEvent(analyticsCtx, { type: 'logout', data: { impersonating: !!analyticsCtx.impersonatorId } }))
 
+  await deleteCurrentSession()
   const cookieStore = await cookies()
-  cookieStore.delete('rsvp_family_id')
   cookieStore.delete('user-is-nosy')
   cookieStore.delete(IMPERSONATION_COOKIE)
   revalidatePath('/rsvp')
@@ -230,8 +225,8 @@ export async function logoutFamily(redirectUrlOrFormData?: string | FormData) {
 }
 
 export async function updateFamilyName(prevState: unknown, formData: FormData) {
-  const cookieStore = await cookies()
-  const familyId = cookieStore.get('rsvp_family_id')?.value
+  const session = await getOptionalSessionIdentity()
+  const familyId = session?.familyId
 
   if (!familyId) {
     return { error: 'Not authenticated. Please log in first.' }
@@ -272,8 +267,8 @@ export async function updateFamilyName(prevState: unknown, formData: FormData) {
 }
 
 export async function resetPassword(prevState: unknown, formData: FormData) {
-  const cookieStore = await cookies()
-  const familyId = cookieStore.get('rsvp_family_id')?.value
+  const session = await getOptionalSessionIdentity()
+  const familyId = session?.familyId
 
   if (!familyId) {
     return { error: 'Not authenticated. Please log in first.' }
@@ -374,8 +369,8 @@ export async function resetPassword(prevState: unknown, formData: FormData) {
 }
 
 export async function updateRsvp(prevState: unknown, formData: FormData) {
-  const cookieStore = await cookies()
-  const familyId = cookieStore.get('rsvp_family_id')?.value
+  const session = await getOptionalSessionIdentity()
+  const familyId = session?.familyId
 
   if (!familyId) {
     return { error: 'Not authenticated' }

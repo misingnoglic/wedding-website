@@ -25,6 +25,7 @@ model Family {
   analyticsEvents          AnalyticsEvent[]
   seatingLinksAsA          SeatingLink[]      @relation("LinkAFamily")
   seatingLinksAsB          SeatingLink[]      @relation("LinkBFamily")
+  sessions                 Session[]
   createdAt                DateTime           @default(now())
   updatedAt                DateTime           @updatedAt
 }
@@ -80,12 +81,27 @@ model Guest {
   itineraryEntries ItineraryEntryGuest[]
 
   smsMessages SmsMessage[]
+  sessions    Session[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   @@index([arrivalFlightId])
   @@index([departureFlightId])
+}
+
+model Session {
+  token                  String   @id
+  familyId               String
+  family                 Family   @relation(fields: [familyId], references: [id], onDelete: Cascade)
+  guestId                String?
+  guest                  Guest?   @relation(fields: [guestId], references: [id], onDelete: SetNull)
+  impersonatedByFamilyId String?
+  createdAt              DateTime @default(now())
+  lastSeenAt             DateTime @default(now())
+
+  @@index([familyId])
+  @@index([guestId])
 }
 
 model SmsMessage {

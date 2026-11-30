@@ -1,11 +1,14 @@
 'use server'
 
-import { cookies } from 'next/headers'
 import { db } from '@/lib/db'
+import { getOptionalSessionIdentity } from '@/lib/auth'
 
-export async function saveSubscription(subscription: any) {
-  const cookieStore = await cookies()
-  const familyId = cookieStore.get('rsvp_family_id')?.value
+export async function saveSubscription(subscription: {
+  endpoint: string
+  keys: { p256dh: string; auth: string }
+}) {
+  const session = await getOptionalSessionIdentity()
+  const familyId = session?.familyId
 
   if (!familyId) {
     return { error: 'Not authenticated' }
@@ -44,8 +47,8 @@ export async function saveSubscription(subscription: any) {
 }
 
 export async function deleteSubscription(endpoint: string) {
-  const cookieStore = await cookies()
-  const familyId = cookieStore.get('rsvp_family_id')?.value
+  const session = await getOptionalSessionIdentity()
+  const familyId = session?.familyId
 
   if (!familyId) {
     return { error: 'Not authenticated' }

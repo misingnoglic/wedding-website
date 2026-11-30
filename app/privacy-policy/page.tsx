@@ -11,7 +11,7 @@ export default function PrivacyPolicy() {
       <div className="text-center mb-12">
         <h1 className="text-4xl md:text-6xl font-script mb-3 text-black">Privacy Policy</h1>
         <p className="text-xs uppercase tracking-widest font-karla text-zinc-500">
-          Last Updated: August 2026
+          Last Updated: November 2026
         </p>
       </div>
 
@@ -90,7 +90,27 @@ export default function PrivacyPolicy() {
 
         <section className="border-t border-zinc-200 pt-8">
           <h2 className="text-xl font-sans font-medium text-black uppercase tracking-wider mb-3">
-            6. Updating or Removing Your Information
+            6. Photo Feed &amp; Face Recognition
+          </h2>
+          <p className="mb-3">
+            Our private wedding Photo Feed is accessible only to invited guests logged in with their family code. To help guests easily find photos of themselves, we use automated face recognition on uploaded photos.
+          </p>
+          <ul className="list-disc pl-5 space-y-2">
+            <li>
+              <strong className="text-zinc-800">Private &amp; Self-Hosted:</strong> Face matching runs on our own private service; face embeddings are stored securely in our database, never shared with third parties, and never sent to guest browsers.
+            </li>
+            <li>
+              <strong className="text-zinc-800">Control Over Tags:</strong> Guests can confirm, correct, or remove tags on any photo at any time. GPS location metadata is stripped from photos before they are shown or downloaded.
+            </li>
+            <li>
+              <strong className="text-zinc-800">Retention:</strong> Photos, videos, and associated face tags are retained as a lasting private wedding album for friends and family.
+            </li>
+          </ul>
+        </section>
+
+        <section className="border-t border-zinc-200 pt-8">
+          <h2 className="text-xl font-sans font-medium text-black uppercase tracking-wider mb-3">
+            7. Updating or Removing Your Information
           </h2>
           <p>
             You may review, update, or request the removal of your information and contact details at any time by emailing us directly.
@@ -99,7 +119,7 @@ export default function PrivacyPolicy() {
 
         <section className="border-t border-zinc-200 pt-8">
           <h2 className="text-xl font-sans font-medium text-black uppercase tracking-wider mb-3">
-            7. Contact Us
+            8. Contact Us
           </h2>
           <p>
             If you have any questions or concerns about this Privacy Policy or your personal information, please feel free to reach out to us at:{' '}

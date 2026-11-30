@@ -1,5 +1,6 @@
 import { cookies, headers } from 'next/headers'
 import { db } from '@/lib/db'
+import { getOptionalSessionIdentity } from '@/lib/auth'
 import { IMPERSONATION_COOKIE, VISITOR_COOKIE, isBot, isValidId, parseUserAgent } from '@/lib/analytics'
 
 export interface RequestContext {
@@ -26,17 +27,16 @@ function decodeHeader(value: string | null) {
 
 // Reads who is asking: their visitor id, logged-in family and whether it's an admin (or an admin impersonating)
 export async function getRequestContext(fallbackVisitorId?: string | null): Promise<RequestContext> {
-  const [cookieStore, headerList] = await Promise.all([cookies(), headers()])
+  const [cookieStore, headerList, session] = await Promise.all([
+    cookies(),
+    headers(),
+    getOptionalSessionIdentity(),
+  ])
   const cookieVisitor = cookieStore.get(VISITOR_COOKIE)?.value
   const visitorId = isValidId(cookieVisitor) ? cookieVisitor : isValidId(fallbackVisitorId) ? fallbackVisitorId : null
-  const familyId = cookieStore.get('rsvp_family_id')?.value || null
-  const impersonatorId = cookieStore.get(IMPERSONATION_COOKIE)?.value || null
-
-  let isAdmin = !!impersonatorId
-  if (familyId && !isAdmin) {
-    const family = await db.family.findUnique({ where: { id: familyId }, select: { isAdmin: true } })
-    isAdmin = family?.isAdmin ?? false
-  }
+  const familyId = session?.familyId ?? null
+  const impersonatorId = session?.impersonatedByFamilyId ?? cookieStore.get(IMPERSONATION_COOKIE)?.value ?? null
+  const isAdmin = Boolean(impersonatorId || session?.isAdmin)
 
   const userAgent = headerList.get('user-agent')
   return {
