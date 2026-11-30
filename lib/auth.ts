@@ -20,23 +20,32 @@ export interface SessionIdentity {
 }
 
 async function tryUpgradeLegacyCookie(familyId: string): Promise<string | null> {
+  const cookieStore = await cookies()
+  const token = generateSessionToken()
+
+  // 1. Check whether cookies are mutable in this execution context (Server Components throw here
+  //    before any DB write).
   try {
-    const cookieStore = await cookies()
-    const token = generateSessionToken()
-    // Test whether cookieStore.set is allowed in this execution context (Server Action / Route Handler).
-    // In Server Components, Next.js throws before we create an orphaned DB row if we set first —
-    // so create the DB row only if cookie mutation succeeds.
     cookieStore.set(SESSION_COOKIE, token, sessionCookieOptions())
-    cookieStore.delete(LEGACY_FAMILY_COOKIE)
+  } catch {
+    return null
+  }
+
+  // 2. Persist the Session row BEFORE deleting the legacy cookie; if the DB write fails,
+  //    roll back the new cookie and leave rsvp_family_id untouched so the guest stays logged in.
+  try {
     await db.session.create({
       data: {
         token,
         familyId,
       },
     })
+    cookieStore.delete(LEGACY_FAMILY_COOKIE)
     return token
   } catch {
-    // Read-only Server Component render: skip upgrade until the next mutable request.
+    try {
+      cookieStore.delete(SESSION_COOKIE)
+    } catch {}
     return null
   }
 }
