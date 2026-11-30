@@ -16,6 +16,7 @@ export type AuditEventType =
   | 'EASTER_EGG'
   | 'SMS_RECEIVED'
   | 'SMS_SENT'
+  | 'ITINERARY_UPDATED'
   | 'SYSTEM'
 
 export interface LogAuditParams {

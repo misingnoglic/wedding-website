@@ -13,6 +13,7 @@ model Family {
   password                 String             @unique
   isAdmin                  Boolean            @default(false)
   isRehearsalDinnerInvited Boolean            @default(false)
+  persianTime              Boolean            @default(false) // Itinerary shows each entry's earlier Persian Time
   hasLoggedIn              Boolean            @default(false)
   passwordUpdatedAt        DateTime?
   guests                   Guest[]
@@ -64,6 +65,9 @@ model Guest {
   seatAssignments    SeatAssignment[]
   seatingLinksAsA    SeatingLink[]        @relation("LinkAGuest")
   seatingLinksAsB    SeatingLink[]        @relation("LinkBGuest")
+
+  itineraryGroups  ItineraryGroupMember[]
+  itineraryEntries ItineraryEntryGuest[]
 
   smsMessages SmsMessage[]
 
@@ -131,7 +135,7 @@ model AuditEvent {
   family      Family?  @relation(fields: [familyId], references: [id], onDelete: SetNull)
   actorType   String // 'ADMIN' | 'GUEST' | 'SYSTEM'
   actorName   String // e.g. "Arya & Christa (Admin)" or "The Smith Family"
-  eventType   String // 'WEBSITE_VISIT', 'RSVP_UPDATED', 'FAMILY_CREATED', 'FAMILY_UPDATED', 'FAMILY_DELETED', 'GUEST_ADDED', 'GUEST_UPDATED', 'GUEST_DELETED', 'PASSWORD_RESET', 'ADMIN_IMPERSONATION', 'SMS_RECEIVED'
+  eventType   String // 'WEBSITE_VISIT', 'RSVP_UPDATED', 'FAMILY_CREATED', 'FAMILY_UPDATED', 'FAMILY_DELETED', 'GUEST_ADDED', 'GUEST_UPDATED', 'GUEST_DELETED', 'PASSWORD_RESET', 'ADMIN_IMPERSONATION', 'SMS_RECEIVED', 'ITINERARY_UPDATED'
   description String
   details     String?
   createdAt   DateTime @default(now())
@@ -255,5 +259,83 @@ model SeatAssignment {
 
   @@id([planId, seatKey])
   @@unique([planId, guestId])
+  @@index([guestId])
+}
+
+// ---------------------------------------------------------------------------
+// Itinerary
+// ---------------------------------------------------------------------------
+
+// An event on the itinerary page (parentId null) or a step inside one (parentId set)
+model ItineraryEntry {
+  id       String           @id @default(cuid())
+  parentId String?
+  parent   ItineraryEntry?  @relation("ItinerarySubEntries", fields: [parentId], references: [id], onDelete: Cascade)
+  children ItineraryEntry[] @relation("ItinerarySubEntries")
+
+  date        String? // 'YYYY-MM-DD' for events; sub-entries use their event's date
+  startTime   String // 'HH:MM' 24h, Cabo local time
+  endTime     String? // 'HH:MM'; earlier than startTime means it ends after midnight
+  title       String
+  description String? // Plain text; lines starting with "- " become a bullet list
+  location    String?
+  locationUrl String?
+  dressCode   String?
+
+  // Who sees it: PUBLIC (also logged out), GUESTS (every logged-in guest), SELECTED (the groups/guests below)
+  audience  String  @default("GUESTS")
+  // WELCOME | REHEARSAL | WEDDING: also hide it from guests who declined (or weren't invited to) that RSVP
+  rsvpEvent String?
+
+  persianTimeMinutes Int @default(0) // How much earlier Persian Time families see the start time
+  sortOrder          Int @default(0) // Tiebreak for entries with the same start time
+
+  groups ItineraryEntryGroup[]
+  guests ItineraryEntryGuest[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([parentId])
+}
+
+// A reusable audience, e.g. "Rehearsal" or "Bride getting ready"
+model ItineraryGroup {
+  id        String                 @id @default(cuid())
+  name      String                 @unique
+  rsvpEvent String? // WELCOME | REHEARSAL | WEDDING: also includes everyone who RSVP'd yes to it
+  members   ItineraryGroupMember[]
+  entries   ItineraryEntryGroup[]
+  createdAt DateTime               @default(now())
+  updatedAt DateTime               @updatedAt
+}
+
+model ItineraryGroupMember {
+  groupId String
+  group   ItineraryGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  guestId String
+  guest   Guest          @relation(fields: [guestId], references: [id], onDelete: Cascade)
+
+  @@id([groupId, guestId])
+  @@index([guestId])
+}
+
+model ItineraryEntryGroup {
+  entryId String
+  entry   ItineraryEntry @relation(fields: [entryId], references: [id], onDelete: Cascade)
+  groupId String
+  group   ItineraryGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+
+  @@id([entryId, groupId])
+  @@index([groupId])
+}
+
+model ItineraryEntryGuest {
+  entryId String
+  entry   ItineraryEntry @relation(fields: [entryId], references: [id], onDelete: Cascade)
+  guestId String
+  guest   Guest          @relation(fields: [guestId], references: [id], onDelete: Cascade)
+
+  @@id([entryId, guestId])
   @@index([guestId])
 }
