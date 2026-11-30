@@ -128,7 +128,7 @@ export async function GET() {
     unsureFaces: unsurePayload,
     settings: settings ?? {
       id: 'default',
-      groupingCutoff: 0.62,
+      groupingCutoff: 0.54,
       autoTagCutoff: 0.52,
       askBandTop: 0.58,
       confirmationsNeeded: 3,
@@ -270,7 +270,7 @@ export async function POST(req: Request) {
     }
 
     case 'update_settings': {
-      const groupingCutoff = Number(body?.groupingCutoff ?? 0.62)
+      const groupingCutoff = Number(body?.groupingCutoff ?? 0.54)
       const autoTagCutoff = Number(body?.autoTagCutoff ?? 0.52)
       const askBandTop = Number(body?.askBandTop ?? 0.58)
       const confirmationsNeeded = Math.max(1, Math.min(10, Number(body?.confirmationsNeeded ?? 3)))
