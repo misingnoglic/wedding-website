@@ -91,10 +91,8 @@ def assess_face_quality(
     brightness: float,
     sharpness: float,
 ) -> tuple[str, float, str | None]:
-    """Classify a detected face into ('grouped' | 'unsure' | 'dismissed') + 0..1 quality score."""
+    """Classify a detected face into ('grouped' | 'unsure') + 0..1 quality score."""
     geom_ok, geom_reason = landmark_geometry_ok(box, lm)
-    if not geom_ok and det_score < 0.88:
-        return "dismissed", 0.0, geom_reason
 
     size = float(min(box[2], box[3]))
     front = frontalness(lm)
@@ -105,6 +103,8 @@ def assess_face_quality(
     sharp_s = min(1.0, sharpness / 120.0)
     quality = float(0.35 * front + 0.30 * size_s + 0.20 * sharp_s + 0.15 * bright_s)
 
+    if not geom_ok and det_score < 0.88:
+        return "unsure", quality * 0.5, geom_reason
     if size < 40.0:
         return "unsure", quality, "too_small"
     if front < 0.25:
@@ -164,9 +164,9 @@ class GroupState:
 
 @dataclass
 class GroupingParams:
-    grouping_cutoff: float = 0.62
-    complete_link_guard: float = 0.78  # prevents chaining across distinct similar people
-    unsure_join_cutoff: float = 0.50
+    grouping_cutoff: float = 0.54  # to L2-normalized centroid (tighter than pairwise average)
+    complete_link_guard: float = 0.68  # prevents chaining across distinct people
+    unsure_join_cutoff: float = 0.46
     auto_tag_cutoff: float = 0.52
     ask_band_top: float = 0.58
     second_best_margin: float = 0.06  # if two named guests are within 0.06, ask instead of auto-tag
