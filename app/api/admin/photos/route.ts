@@ -200,6 +200,14 @@ export async function POST(req: Request) {
         data: { faceCount: groupFaces.length, confirmedCount: distinctMedia.size },
       })
 
+      await db.$executeRaw`
+        UPDATE "FaceGroup"
+        SET centroid = (SELECT AVG(embedding) FROM "Face" WHERE "groupId" = ${targetGroupId} AND embedding IS NOT NULL),
+            "confirmedCentroid" = (SELECT AVG(embedding) FROM "Face" WHERE "groupId" = ${targetGroupId} AND "isLocked" = true AND embedding IS NOT NULL),
+            "updatedAt" = now()
+        WHERE id = ${targetGroupId}
+      `
+
       return NextResponse.json({ ok: true, targetGroupId })
     }
 
