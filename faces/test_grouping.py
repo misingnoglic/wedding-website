@@ -153,6 +153,39 @@ class TestGrouping(unittest.TestCase):
         v = combine_flip_tta(make_vec(50), make_vec(51))
         self.assertAlmostEqual(float(np.linalg.norm(v)), 1.0, places=5)
 
+    def test_regroup_post_pass_merges_split_same_person_but_respects_same_photo(self):
+        # Two sub-clusters of the same person (split by initial pair distance ~0.58)
+        # whose centroids end up ~0.35 apart should merge in post-pass.
+        base = make_vec(60)
+        o1 = make_vec(61)
+        o1 = l2_normalize(o1 - np.dot(o1, base) * base)
+        o2 = make_vec(62)
+        o2 = l2_normalize(o2 - np.dot(o2, base) * base - np.dot(o2, o1) * o1)
+
+        # Cluster A around 0.85*base + 0.52*o1; Cluster B around 0.85*base - 0.52*o1 (centroid dist ~0.54? No, dot = 0.7225 - 0.2704 = 0.45 -> dist 0.55)
+        # Use 0.90*base +/- 0.43*o1 -> dot = 0.81 - 0.185 = 0.625 -> dist = 0.375 (< 0.48 merge cutoff)
+        v_a = l2_normalize(0.90 * base + 0.43 * o1)
+        v_b = l2_normalize(0.90 * base - 0.43 * o1)
+
+        # Force initial split with a tight grouping_cutoff=0.25, then verify post-pass merges them
+        faces = [
+            FaceRecord("fa1", "p1", v_a, "grouped", quality=0.9),
+            FaceRecord("fa2", "p2", l2_normalize(v_a + 0.05 * o2), "grouped", quality=0.9),
+            FaceRecord("fb1", "p3", v_b, "grouped", quality=0.9),
+            FaceRecord("fb2", "p4", l2_normalize(v_b + 0.05 * o2), "grouped", quality=0.9),
+        ]
+        params = GroupingParams(grouping_cutoff=0.25, merge_centroid_cutoff=0.48, merge_pairwise_cutoff=0.56)
+        out = regroup_all_faces(faces, {}, params=params)
+        self.assertEqual(len(out), 1)
+
+        # Now put fa1 and fb1 in the SAME photo ("p1") — cannot-link must prevent merging!
+        faces_same_photo = [
+            FaceRecord("fa1", "p1", v_a, "grouped", quality=0.9),
+            FaceRecord("fb1", "p1", v_b, "grouped", quality=0.9),
+        ]
+        out2 = regroup_all_faces(faces_same_photo, {}, params=params)
+        self.assertEqual(len(out2), 2)
+
 
 if __name__ == "__main__":
     unittest.main()
