@@ -15,6 +15,7 @@ const links = [
     { href: "/gallery", label: "Gallery" },
     { href: "/contact", label: "Contact" },
     { href: "/account", label: "Account" },
+    { href: "/currency", label: "Currency" },
 ];
 
 // Cached admin flag, deliberately vague. Not a security boundary: /admin 404s for non-admins anyway.
@@ -67,12 +68,6 @@ export default function Header() {
     const adminLink = isAdmin ? [{ href: "/admin", label: "Admin" }] : [];
 
     const navLinks = [...links, ...installLink, ...adminLink];
-    const mobileNavLinks = [
-        ...links,
-        { href: "/currency", label: "Currency" },
-        ...installLink,
-        ...adminLink,
-    ];
 
     return (
         <header className="w-full bg-white/90 backdrop-blur-sm border-b border-zinc-200 relative z-50">
@@ -96,7 +91,7 @@ export default function Header() {
                 </div>
 
                 {/* Desktop Navigation */}
-                <nav className="hidden md:flex justify-center space-x-5 lg:space-x-6 pb-6">
+                <nav className="hidden md:flex flex-wrap justify-center gap-x-5 lg:gap-x-6 gap-y-2 pb-6">
                     {navLinks.map((link) => (
                         <Link
                             key={link.href}
@@ -149,7 +144,7 @@ export default function Header() {
             {isOpen && (
                 <div className="md:hidden fixed top-0 left-0 w-full h-screen bg-white/95 backdrop-blur-lg z-[100] flex flex-col items-center justify-center overflow-y-auto py-16">
                     <nav className="flex flex-col space-y-6 text-center">
-                        {mobileNavLinks.map((link) => (
+                        {navLinks.map((link) => (
                             <Link
                                 key={link.href}
                                 href={link.href}
