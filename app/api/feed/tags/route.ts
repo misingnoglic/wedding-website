@@ -77,6 +77,15 @@ export async function POST(req: Request) {
       where: { id: group.id },
       data: { faceCount, confirmedCount: confirmedMedia.length },
     })
+
+    // Refresh pgvector centroids so the next photo auto-tags immediately
+    await db.$executeRaw`
+      UPDATE "FaceGroup"
+      SET centroid = (SELECT AVG(embedding) FROM "Face" WHERE "groupId" = ${group.id} AND embedding IS NOT NULL),
+          "confirmedCentroid" = (SELECT AVG(embedding) FROM "Face" WHERE "groupId" = ${group.id} AND "isLocked" = true AND embedding IS NOT NULL),
+          "updatedAt" = now()
+      WHERE id = ${group.id}
+    `
   }
 
   const tag = await db.tag.upsert({
