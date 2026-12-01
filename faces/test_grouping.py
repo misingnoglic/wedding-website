@@ -357,6 +357,64 @@ class TestGrouping(unittest.TestCase):
                 f"Brother face {bf.face_id} falsely auto-tagged as {decision.guest_id}",
             )
 
+    def test_already_tagged_best_match_never_promotes_sibling_to_autotag(self):
+        # If Guest A is already tagged on the photo and a face matches Guest A best (d=0.05)
+        # with Sibling B as #2 (d=0.45), dropping Guest A must NOT promote Sibling B to auto-tag!
+        rng = np.random.default_rng(77)
+        a_vec = l2_normalize(rng.standard_normal(512).astype(np.float32))
+        orth = l2_normalize(rng.standard_normal(512).astype(np.float32))
+        orth = l2_normalize(orth - float(np.dot(orth, a_vec)) * a_vec)
+        # Put Sibling B at cosine distance ~0.45 from A
+        b_vec = l2_normalize(0.55 * a_vec + np.sqrt(1.0 - 0.55**2) * orth)
+        query = l2_normalize(0.95 * a_vec + 0.312 * orth)  # matches A closely, ~0.45 from B
+
+        groups = {
+            "g_a": GroupState(
+                group_id="g_a",
+                guest_id="guest_a",
+                confirmed_media_ids={"p1", "p2", "p3"},
+                embeddings=[a_vec],
+                weights=[1.0],
+                confirmed_embeddings=[a_vec],
+            ),
+            "g_b": GroupState(
+                group_id="g_b",
+                guest_id="guest_b",
+                confirmed_media_ids={"p4", "p5", "p6"},
+                embeddings=[b_vec],
+                weights=[1.0],
+                confirmed_embeddings=[b_vec],
+            ),
+        }
+        face = FaceRecord("f_dup", "p99", query, "grouped", quality=0.9)
+        decision = decide_tag_for_face(face, groups, {"guest_a"})
+        self.assertEqual(decision.action, "none")
+
+    def test_regroup_clears_stale_group_id_on_detached_unsure_face(self):
+        base = make_vec(301)
+        far_unsure = make_vec(302)  # orthogonal, far from base
+        locked_named = GroupState(
+            group_id="g_named",
+            guest_id="guest_1",
+            confirmed_media_ids={"p1", "p2", "p3"},
+            face_ids=["f_locked"],
+            media_ids={"p1"},
+            embeddings=[base],
+            weights=[1.0],
+            confirmed_embeddings=[base],
+        )
+        unsure_face = FaceRecord(
+            face_id="f_unsure",
+            media_id="p2",
+            embedding=far_unsure,
+            state="unsure",
+            quality=0.3,
+            is_locked=False,
+            group_id="g_named",  # stale attachment to named guest's group
+        )
+        regroup_all_faces([unsure_face], {"g_named": locked_named})
+        self.assertIsNone(unsure_face.group_id)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -264,6 +264,7 @@ def assign_face_to_group(
         return best_gid, best_dist
 
     if face.state == "unsure":
+        face.group_id = None
         return None, None
 
     gid = new_group_id_fn() if new_group_id_fn else f"grp_{len(groups) + 1}"
@@ -294,10 +295,6 @@ def decide_tag_for_face(
     for grp in groups.values():
         if grp.kind != "person" or not grp.guest_id:
             continue
-        if grp.guest_id in face.declined_guest_ids:
-            continue
-        if grp.guest_id in existing_media_guest_ids:
-            continue
 
         c = grp.confirmed_centroid()
         if c is None:
@@ -313,7 +310,23 @@ def decide_tag_for_face(
     second_dist = scored[1][1] if len(scored) > 1 else 2.0
     margin = second_dist - best_dist
 
-    top_candidates = [(gid, round(d, 4)) for gid, d, _ in scored[:3] if d <= params.ask_band_top]
+    # Never drop an already-tagged or declined #1 match to promote #2 (e.g. a sibling).
+    if best_guest in existing_media_guest_ids:
+        return TagDecision(action="none")
+
+    top_candidates = [
+        (gid, round(d, 4))
+        for gid, d, _ in scored[:3]
+        if d <= params.ask_band_top
+        and gid not in existing_media_guest_ids
+        and gid not in face.declined_guest_ids
+    ]
+
+    if best_guest in face.declined_guest_ids:
+        return TagDecision(
+            action="ask_who" if face.state == "grouped" else "none",
+            candidates=top_candidates,
+        )
 
     if (
         best_conf >= params.confirmations_needed
@@ -366,6 +379,8 @@ def regroup_all_faces(
         )
 
     unlocked = [f for f in faces if not f.is_locked and f.state != "dismissed"]
+    for f in unlocked:
+        f.group_id = None
     # Quality-first ordering prevents early noisy faces from mis-anchoring a cluster
     unlocked.sort(key=lambda f: (f.state == "grouped", f.quality), reverse=True)
 
