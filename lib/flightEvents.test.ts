@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { flightEvents, ViewerFlight } from './flightEvents'
+import { caboTime, resolveFlightTimes } from './flights'
 import { buildItinerary, EntryData, itineraryPeople, Viewer } from './itinerary'
 
 const flight = (over: Partial<ViewerFlight> = {}): ViewerFlight => ({
@@ -57,6 +58,14 @@ test('a red-eye departs the day before, labelled on its own date', () => {
     ['✈ Depart SEA', '2026-12-08', '22:55', '21:55', 'SEA time'],
     ['Land in Cabo (SJD)', '2026-12-09', '02:40', '02:40', null],
   ])
+})
+
+test('a red-eye report without an arrival date lands on the same day on the itinerary and the admin board', () => {
+  const reports = [report('dan', '23:30', '06:10'), report('eve', '23:30', '06:10')]
+  const redEye = flight({ date: '2026-12-09', apiDepartDate: '2026-12-08', apiDepartTime: '23:30', apiArriveDate: '2026-12-09', apiArriveTime: '06:10', reports })
+  const land = flightEvents([redEye], ['amy']).find((e) => e.flight?.main)
+  const board = caboTime({ ...redEye, times: resolveFlightTimes(redEye, reports), guests: [] })
+  assert.deepEqual([land?.date, board.date], ['2026-12-08', '2026-12-08'])
 })
 
 test('a takeoff whose Cabo date differs names its local date', () => {

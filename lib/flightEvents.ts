@@ -1,6 +1,6 @@
 // A family's flights as itinerary events (generated, not ItineraryEntry rows). Pure, so the page and
 // the tests share it.
-import { departDateOf, resolveFlightTimes, sameFlightTimes, type FlightRecord, type ReportRecord } from './flights'
+import { departDateOf, landingDateOf, resolveFlightTimes, sameFlightTimes, type FlightRecord, type ReportRecord } from './flights'
 import { formatDate, formatTime, type VisibleEvent } from './itinerary'
 
 export interface ViewerFlight extends FlightRecord {
@@ -118,7 +118,7 @@ export function flightEvents(flights: ViewerFlight[], familyGuestIds: string[]):
       return [event('leave', '✈ Leave Cabo', `${flight.flightNumber}${to ? ` to ${to}` : ''}${landing}`, flight.date, times.departTime, { main: true })]
     }
 
-    const landDate = times.arriveDate ?? departDate
+    const landDate = landingDateOf(flight, times)
     const land = event('land', 'Land in Cabo (SJD)', `${flight.flightNumber}${from ? ` from ${from}` : ''}`, landDate, times.arriveTime, { main: true })
     if (!times.departTime) return [land]
 

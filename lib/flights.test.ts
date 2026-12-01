@@ -211,6 +211,7 @@ test('sourceLabel', () => {
 const board = (direction: string, date: string, departTime: string | null, arriveTime: string | null, guests = 1, arriveDate: string | null = null): BoardFlight => ({
   direction,
   date,
+  apiDepartDate: null,
   times: { departTime, arriveDate, arriveTime },
   guests: Array(guests).fill(null),
 })

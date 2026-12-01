@@ -40,10 +40,13 @@ export interface ResolvedFlight extends FlightTimes {
 }
 
 /** The date a flight takes off: the airline data knows it; otherwise ARRIVAL dates are landing dates */
-export const departDateOf = (flight: FlightRecord) => flight.apiDepartDate ?? flight.date
+export const departDateOf = (flight: Pick<FlightRecord, 'date' | 'apiDepartDate'>) => flight.apiDepartDate ?? flight.date
 
-/** Reports leave arriveDate out when it's the takeoff date, so compare with that filled in */
-const timesKey = (t: FlightTimes, departDate: string) => `${t.departTime}|${t.arriveDate ?? departDate}|${t.arriveTime}`
+/** The date a flight lands with these times: without an arriveDate, the day it takes off */
+export const landingDateOf = (flight: Pick<FlightRecord, 'date' | 'apiDepartDate'>, times: FlightTimes) =>
+  times.arriveDate ?? departDateOf(flight)
+
+const timesKey = (flight: FlightRecord, t: FlightTimes) => `${t.departTime}|${landingDateOf(flight, t)}|${t.arriveTime}`
 
 const airlineTimes = (f: FlightRecord): FlightTimes | null =>
   f.apiStatus === 'FOUND' || f.apiStatus === 'MISMATCH'
@@ -53,8 +56,7 @@ const airlineTimes = (f: FlightRecord): FlightTimes | null =>
 const NO_TIMES: FlightTimes = { departTime: null, arriveDate: null, arriveTime: null }
 
 /** Whether two sets of times for this flight are the same, reading a missing arriveDate as the takeoff date */
-export const sameFlightTimes = (flight: FlightRecord, a: FlightTimes, b: FlightTimes) =>
-  timesKey(a, departDateOf(flight)) === timesKey(b, departDateOf(flight))
+export const sameFlightTimes = (flight: FlightRecord, a: FlightTimes, b: FlightTimes) => timesKey(flight, a) === timesKey(flight, b)
 
 /** Each family's latest report, latest first */
 function latestPerFamily<R extends ReportRecord>(reports: R[]) {
@@ -74,14 +76,13 @@ export const conflictingReports = <R extends ReportRecord>(flight: FlightRecord,
  * a second family agrees with them.
  */
 export function resolveFlightTimes(flight: FlightRecord, reports: ReportRecord[], viewerGuestIds: string[] = []): ResolvedFlight {
-  const departDate = departDateOf(flight)
   const airline = airlineTimes(flight)
   const latestFirst = reports.toSorted((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime())
   const votes = latestPerFamily(latestFirst)
 
   const finish = (times: FlightTimes, source: TimesSource): ResolvedFlight => {
-    const key = timesKey(times, departDate)
-    const matching = votes.filter((r) => timesKey(r, departDate) === key).length
+    const key = timesKey(flight, times)
+    const matching = votes.filter((r) => timesKey(flight, r) === key).length
     return { ...times, source, confirmations: matching, conflict: matching < votes.length }
   }
 
@@ -101,9 +102,9 @@ export function resolveFlightTimes(flight: FlightRecord, reports: ReportRecord[]
 
   // Vote: each distinct set of times the families reported, plus one vote for the airline data
   const tallies = new Map<string, { times: FlightTimes; votes: number; latest: number; airline: boolean }>()
-  if (airline) tallies.set(timesKey(airline, departDate), { times: airline, votes: 1, latest: 0, airline: true })
+  if (airline) tallies.set(timesKey(flight, airline), { times: airline, votes: 1, latest: 0, airline: true })
   for (const r of votes) {
-    const key = timesKey(r, departDate)
+    const key = timesKey(flight, r)
     const tally = tallies.get(key) ?? { times: r, votes: 0, latest: 0, airline: false }
     tally.votes++
     tally.latest = Math.max(tally.latest, r.updatedAt.getTime())
@@ -220,16 +221,15 @@ export function sourceLabel(flight: { apiStatus: string; apiCrossCheck: string |
   return { NOT_FOUND: 'Not found', PENDING: 'Not looked up yet', ERROR: 'Lookup failed' }[flight.apiStatus] ?? 'No times'
 }
 
-export interface BoardFlight {
+export interface BoardFlight extends Pick<FlightRecord, 'date' | 'apiDepartDate'> {
   direction: string
-  date: string
   times: FlightTimes
   guests: unknown[]
 }
 
 /** When a flight is at SJD, in Cabo time: landing for arrivals, takeoff for departures */
 export const caboTime = (f: BoardFlight) =>
-  f.direction === 'ARRIVAL' ? { date: f.times.arriveDate ?? f.date, time: f.times.arriveTime } : { date: f.date, time: f.times.departTime }
+  f.direction === 'ARRIVAL' ? { date: landingDateOf(f, f.times), time: f.times.arriveTime } : { date: f.date, time: f.times.departTime }
 
 export const GROUP_GAP_MINUTES = 45
 
