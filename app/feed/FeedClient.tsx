@@ -283,7 +283,15 @@ export default function FeedClient({
       ...p,
       media: p.media.map((m) =>
         m.id === mediaId
-          ? { ...m, tags: [...m.tags.filter((t) => t.guestId !== tag.guestId), tag] }
+          ? {
+              ...m,
+              tags: [
+                ...m.tags.filter(
+                  (t) => t.guestId !== tag.guestId && (!tag.faceId || t.faceId !== tag.faceId)
+                ),
+                tag,
+              ],
+            }
           : m
       ),
     })

@@ -298,7 +298,7 @@ export async function POST(req: Request) {
         return NextResponse.json(
           {
             error:
-              'Invalid settings: cutoffs must be between 0.20 and 0.90, and counts must be whole numbers.',
+              'Invalid settings: cutoffs must be between 0.20 and 0.90 (ask band top up to 0.95), and counts must be whole numbers.',
           },
           { status: 400 }
         )

@@ -64,7 +64,7 @@ export async function POST(req: Request) {
 
   const existingTagForGuest = await db.tag.findUnique({
     where: { mediaId_guestId: { mediaId: media.id, guestId: targetGuest.id } },
-    select: { id: true },
+    select: { id: true, faceId: true },
   })
 
   if (body.faceId) {
@@ -112,6 +112,21 @@ export async function POST(req: Request) {
         isLocked: true,
       },
     })
+
+    // If this guest was previously tagged on a DIFFERENT face in the same photo, unlock & detach that old face
+    if (existingTagForGuest?.faceId && existingTagForGuest.faceId !== body.faceId) {
+      const oldGuestFace = await db.face.findUnique({
+        where: { id: existingTagForGuest.faceId },
+        select: { groupId: true },
+      })
+      await db.face.update({
+        where: { id: existingTagForGuest.faceId },
+        data: { isLocked: false, groupId: null },
+      })
+      if (oldGuestFace?.groupId && oldGuestFace.groupId !== group.id) {
+        await refreshFaceGroupStats(oldGuestFace.groupId)
+      }
+    }
 
     await refreshFaceGroupStats(group.id)
     if (priorGroupId && priorGroupId !== group.id) {
