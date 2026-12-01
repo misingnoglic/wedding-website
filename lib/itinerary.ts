@@ -198,8 +198,8 @@ export function buildItinerary(
   const everyone = scheduledGuestIds(events)
   // Only name people when it's not everyone on the schedule
   const label = (ids: string[] | null) => (!ids || ids.length === everyone.length ? null : ids)
-  // Entries keep their order (by real start time); a flight goes after entries at the same time
-  const at = (e: VisibleEvent) => `${e.date} ${e.realStartTime ?? e.startTime}`
+  // By the time shown; at the same time entries keep their order and flights go after them
+  const at = (e: VisibleEvent) => `${e.date} ${e.startTime}`
   return [...events, ...flights].sort((a, b) => at(a).localeCompare(at(b))).map((e) => ({
     ...e,
     guestIds: label(e.guestIds),

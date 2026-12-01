@@ -134,6 +134,32 @@ test('buildItinerary slots flights in by Cabo time, names who is on them, and ne
   )
 })
 
+test('buildItinerary sorts by the time shown, so a Persian Time entry goes before a flight it was shifted past', () => {
+  const entry = (id: string, startTime: string, persianTimeMinutes: number, sortOrder = 0): EntryData => ({
+    id, parentId: null, date: '2026-12-10', startTime, endTime: null, title: id, description: null, location: null, locationUrl: null, dressCode: null,
+    audience: 'GUESTS', rsvpEvent: null, persianTimeMinutes, sortOrder, groupIds: [], guestIds: [],
+  })
+  const guest = (id: string) => ({ id, name: id, isAttendingWelcome: true, isAttendingRehearsalDinner: null, isAttendingWedding: true })
+  const entries = [entry('toast', '11:00', 30, 2), entry('lunch', '11:00', 30, 1), entry('bus', '10:45', 0)]
+  const flights = flightEvents([flight({ originUtcOffset: null, apiDepartTime: '07:45', apiArriveTime: '10:45' })], ['amy'])
+  const order = (persianTime: boolean) =>
+    buildItinerary(entries, { guests: [guest('amy')], isRehearsalDinnerInvited: false, persianTime }, new Map(), flights).map((e) => [e.id, e.startTime])
+  assert.deepEqual(order(true), [
+    ['lunch', '10:30'],
+    ['toast', '10:30'],
+    ['bus', '10:45'],
+    ['flight-dl595-depart', '10:45'],
+    ['flight-dl595-land', '10:45'],
+  ])
+  assert.deepEqual(order(false), [
+    ['bus', '10:45'],
+    ['flight-dl595-depart', '10:45'],
+    ['flight-dl595-land', '10:45'],
+    ['lunch', '11:00'],
+    ['toast', '11:00'],
+  ])
+})
+
 test('a declined member’s flight is left out, but their reports still count as the family’s', () => {
   const guest = (id: string, attending: boolean) => ({ id, name: id, isAttendingWelcome: attending, isAttendingRehearsalDinner: null, isAttendingWedding: attending })
   const viewer: Viewer = { guests: [guest('amy', true), guest('ben', false)], isRehearsalDinnerInvited: false, persianTime: false }
