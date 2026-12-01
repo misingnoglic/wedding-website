@@ -1,0 +1,39 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "services": {
+    "web": {
+      "root": ".",
+      "framework": "nextjs",
+      "bindings": [
+        {
+          "type": "service",
+          "service": "faces",
+          "format": "url",
+          "env": "FACES_URL"
+        }
+      ]
+    },
+    "faces": {
+      "root": "faces/",
+      "entrypoint": "pyproject.toml"
+    }
+  },
+  "rewrites": [
+    {
+      "source": "/(.*)",
+      "destination": {
+        "service": "web"
+      }
+    }
+  ],
+  "crons": [
+    {
+      "path": "/api/cron/faces-sweep",
+      "schedule": "0 11 * * *"
+    },
+    {
+      "path": "/api/cron/faces-regroup",
+      "schedule": "0 10 * * *"
+    }
+  ]
+}

@@ -1,8 +1,10 @@
 import { NextResponse } from 'next/server'
+import { after } from 'next/server'
 import { db } from '@/lib/db'
 import { getOptionalSession } from '@/lib/auth'
 import { loadFeedPosts } from '@/lib/feedData'
 import { guessWeddingEvent, isWeddingEvent } from '@/lib/feedEvents'
+import { enqueueFaceJobs } from '@/lib/faceQueue'
 import { verifyUploadTicket } from '@/lib/uploadTicket'
 
 export async function GET(req: Request) {
@@ -161,6 +163,9 @@ export async function POST(req: Request) {
     select: { id: true, media: { select: { id: true } } },
   })
 
+  const mediaIds = post.media.map((m) => m.id)
+  after(() => enqueueFaceJobs(mediaIds))
+
   const { posts } = await loadFeedPosts({
     viewerFamilyId: session.family.id,
     viewerGuestId: postingGuest.id,
@@ -172,7 +177,7 @@ export async function POST(req: Request) {
 
   return NextResponse.json({
     postId: post.id,
-    mediaIds: post.media.map((m) => m.id),
+    mediaIds,
     post: created,
   })
 }

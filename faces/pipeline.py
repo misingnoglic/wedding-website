@@ -1,0 +1,692 @@
+"""Production photo processing pipeline for Wedding Photo Feed.
+
+Reads originals from Cloudflare R2, converts HEIC / orients upright, writes
+full.jpg (GPS stripped), display.jpg (2048 px), and thumb.jpg (480 px) back to R2,
+detects faces with YuNet, embeds with Flip-TTA 8-bit AuraFace, and groups/auto-tags
+using O(top-10) pgvector centroid lookups inside a Neon PgBouncer-safe
+pg_advisory_xact_lock transaction.
+"""
+from __future__ import annotations
+
+import datetime as dt
+import io
+import os
+import secrets
+import threading
+import time
+from pathlib import Path
+
+import boto3
+import cv2
+import numpy as np
+import onnxruntime as ort
+import psycopg
+from botocore.config import Config
+from PIL import Image, ImageOps
+from pillow_heif import register_heif_opener
+
+from grouping import (
+    ARCFACE_DST,
+    MODEL_NAME,
+    FaceRecord,
+    GroupState,
+    GroupingParams,
+    assess_face_quality,
+    combine_flip_tta,
+    cosine_distance,
+    l2_normalize,
+    regroup_all_faces,
+)
+
+register_heif_opener()
+
+HERE = Path(__file__).resolve().parent
+DETECT_MAX_SIDE = 1920
+MIN_DET_SCORE = 0.75
+GROUPING_LOCK_KEY = 4242001  # Transaction-scoped advisory lock key
+
+_t0 = time.perf_counter()
+detector = cv2.FaceDetectorYN.create(
+    str(HERE / "models/face_detection_yunet_2023mar.onnx"),
+    "",
+    (320, 320),
+    MIN_DET_SCORE,
+    0.3,
+    5000,
+)
+_opts = ort.SessionOptions()
+_opts.intra_op_num_threads = 1  # one vCPU per concurrent photo
+aura = ort.InferenceSession(
+    str(HERE / "models/glintr100_static_qop.onnx"),
+    _opts,
+    providers=["CPUExecutionProvider"],
+)
+aura_input = aura.get_inputs()[0].name
+DETECT_LOCK = threading.Lock()
+MODEL_LOAD_S = time.perf_counter() - _t0
+
+
+def _s3():
+    return boto3.client(
+        "s3",
+        endpoint_url=f"https://{os.environ['R2_ACCOUNT_ID']}.r2.cloudflarestorage.com",
+        aws_access_key_id=os.environ["R2_ACCESS_KEY_ID"],
+        aws_secret_access_key=os.environ["R2_SECRET_ACCESS_KEY"],
+        region_name="auto",
+        config=Config(signature_version="s3v4"),
+    )
+
+
+def _bucket() -> str:
+    return os.environ["R2_BUCKET"]
+
+
+def _db():
+    return psycopg.connect(os.environ["DATABASE_URL"])
+
+
+def _new_id(prefix: str) -> str:
+    return f"{prefix}_{secrets.token_urlsafe(12)}"
+
+
+def _to_pgvec(emb: np.ndarray) -> str:
+    return "[" + ",".join(f"{float(v):.6f}" for v in emb) + "]"
+
+
+def _from_pgvec(raw: str | list[float]) -> np.ndarray:
+    if isinstance(raw, str):
+        vals = [float(x) for x in raw.strip("[]").split(",")]
+        return np.asarray(vals, dtype=np.float32)
+    return np.asarray(raw, dtype=np.float32)
+
+
+def _jpeg_bytes(img: Image.Image, max_side: int | None, quality: int = 85) -> bytes:
+    im = img.copy()
+    if max_side is not None:
+        im.thumbnail((max_side, max_side), Image.LANCZOS)
+    buf = io.BytesIO()
+    # Saving without exif= strips GPS and camera metadata automatically
+    im.save(buf, "JPEG", quality=quality, optimize=True)
+    return buf.getvalue()
+
+
+def _parse_exif_taken_at(raw_bytes: bytes) -> dt.datetime | None:
+    try:
+        exif = Image.open(io.BytesIO(raw_bytes)).getexif().get_ifd(0x8769)
+        val = exif.get(36867) or exif.get(36868)  # DateTimeOriginal / DateTimeDigitized
+        if isinstance(val, str):
+            return dt.datetime.strptime(val.strip(), "%Y:%m:%d %H:%M:%S").replace(
+                tzinfo=dt.timezone.utc
+            )
+    except Exception:
+        pass
+    return None
+
+
+def _embed_tta_with_norm(crop_bgr: np.ndarray) -> tuple[np.ndarray, float]:
+    def _run_raw(img_bgr: np.ndarray) -> np.ndarray:
+        blob = (
+            (cv2.cvtColor(img_bgr, cv2.COLOR_BGR2RGB).astype(np.float32) - 127.5) / 127.5
+        ).transpose(2, 0, 1)[None]
+        return np.asarray(aura.run(None, {aura_input: blob})[0], dtype=np.float32).flatten()
+
+    raw_orig = _run_raw(crop_bgr)
+    raw_flip = _run_raw(cv2.flip(crop_bgr, 1))
+    emb_norm = 0.5 * (float(np.linalg.norm(raw_orig)) + float(np.linalg.norm(raw_flip)))
+    return combine_flip_tta(raw_orig, raw_flip), emb_norm
+
+
+def _load_settings(cur) -> GroupingParams:
+    row = cur.execute(
+        """SELECT "groupingCutoff", "autoTagCutoff", "askBandTop", "confirmationsNeeded"
+           FROM "FaceSettings" WHERE id = 'default'"""
+    ).fetchone()
+    if not row:
+        return GroupingParams()
+    return GroupingParams(
+        grouping_cutoff=float(row[0]),
+        auto_tag_cutoff=float(row[1]),
+        ask_band_top=float(row[2]),
+        confirmations_needed=int(row[3]),
+    )
+
+
+def _refresh_group_centroid(cur, group_id: str) -> None:
+    """Recompute a single FaceGroup's quality-weighted centroid and faceCount."""
+    rows = cur.execute(
+        """SELECT embedding::text, "qualityScore"
+           FROM "Face"
+           WHERE "groupId" = %s AND embedding IS NOT NULL AND "modelName" = %s""",
+        (group_id, MODEL_NAME),
+    ).fetchall()
+    if not rows:
+        cur.execute(
+            """UPDATE "FaceGroup" SET "faceCount" = 0, centroid = NULL, "updatedAt" = now() WHERE id = %s""",
+            (group_id,),
+        )
+        return
+
+    embs = [l2_normalize(_from_pgvec(r[0])) for r in rows]
+    weights = np.asarray([max(0.2, float(r[1])) for r in rows], dtype=np.float32)[:, None]
+    centroid = l2_normalize((np.stack(embs, axis=0) * weights).sum(axis=0))
+
+    cur.execute(
+        """UPDATE "FaceGroup"
+           SET "faceCount" = %s, centroid = %s::vector, "updatedAt" = now()
+           WHERE id = %s""",
+        (len(rows), _to_pgvec(centroid), group_id),
+    )
+
+
+def _box_iou(a: tuple[float, float, float, float], b: tuple[float, float, float, float]) -> float:
+    ax1, ay1, aw, ah = a
+    bx1, by1, bw, bh = b
+    ax2, ay2 = ax1 + aw, ay1 + ah
+    bx2, by2 = bx1 + bw, by1 + bh
+    ix1, iy1 = max(ax1, bx1), max(ay1, by1)
+    ix2, iy2 = min(ax2, bx2), min(ay2, by2)
+    inter = max(0.0, ix2 - ix1) * max(0.0, iy2 - iy1)
+    union = aw * ah + bw * bh - inter
+    return inter / union if union > 0.0 else 0.0
+
+
+def _find_best_group_pgvector(
+    cur,
+    emb: np.ndarray,
+    vec_str: str,
+    state: str,
+    used_group_ids: set[str],
+    existing_guest_ids: set[str],
+    declined_guest_ids: set[str],
+    params: GroupingParams,
+) -> str | None:
+    """Find the closest valid FaceGroup via pgvector top-10 search + complete-link guard.
+
+    Only queries the top 10 nearest FaceGroup centroids in Postgres (fast even at 10,000+ faces),
+    and fetches member embeddings only for the few candidates within the cutoff.
+    """
+    cutoff = params.grouping_cutoff if state == "grouped" else params.unsure_join_cutoff
+    candidates = cur.execute(
+        """SELECT id, "guestId", centroid <=> %s::vector AS dist
+           FROM "FaceGroup"
+           WHERE kind = 'person' AND centroid IS NOT NULL
+           ORDER BY centroid <=> %s::vector
+           LIMIT 10""",
+        (vec_str, vec_str),
+    ).fetchall()
+
+    for gid, guest_id, dist in candidates:
+        if float(dist) >= cutoff:
+            break
+        if gid in used_group_ids:
+            continue
+        if guest_id and (guest_id in existing_guest_ids or guest_id in declined_guest_ids):
+            continue
+
+        # Complete-linkage guard: check max distance against members of this single candidate group
+        max_row = cur.execute(
+            """SELECT max(embedding <=> %s::vector)
+               FROM "Face"
+               WHERE "groupId" = %s AND embedding IS NOT NULL AND "modelName" = %s""",
+            (vec_str, gid, MODEL_NAME),
+        ).fetchone()
+        max_d = float(max_row[0]) if max_row and max_row[0] is not None else 0.0
+        if max_d > params.complete_link_guard:
+            continue
+
+        return gid
+
+    return None
+
+
+def _decide_auto_tag_pgvector(
+    cur,
+    vec_str: str,
+    existing_guest_ids: set[str],
+    declined_guest_ids: set[str],
+    params: GroupingParams,
+) -> str | None:
+    """Query top 5 named FaceGroups via pgvector and apply auto-tag cutoff + 2nd-best margin.
+
+    Ranks all named guests BEFORE checking existing_guest_ids / declined_guest_ids so an
+    already-tagged #1 match is never dropped to promote #2 (e.g. a sibling).
+    """
+    rows = cur.execute(
+        """SELECT "guestId", "confirmedCount",
+                  COALESCE("confirmedCentroid", centroid) <=> %s::vector AS dist
+           FROM "FaceGroup"
+           WHERE kind = 'person'
+             AND "guestId" IS NOT NULL
+             AND COALESCE("confirmedCentroid", centroid) IS NOT NULL
+           ORDER BY COALESCE("confirmedCentroid", centroid) <=> %s::vector
+           LIMIT 5""",
+        (vec_str, vec_str),
+    ).fetchall()
+
+    if not rows:
+        return None
+
+    best_guest, best_conf, best_dist = rows[0][0], int(rows[0][1]), float(rows[0][2])
+    if best_guest in existing_guest_ids or best_guest in declined_guest_ids:
+        return None
+
+    second_dist = float(rows[1][2]) if len(rows) > 1 else 2.0
+    margin = second_dist - best_dist
+
+    if (
+        best_conf >= params.confirmations_needed
+        and best_dist < params.auto_tag_cutoff
+        and margin >= params.second_best_margin
+    ):
+        return best_guest
+    return None
+
+
+def process_media(media_id: str) -> dict:
+    t_start = time.perf_counter()
+    s3 = _s3()
+    bucket = _bucket()
+
+    # 1. Atomically claim the job
+    with _db() as conn:
+        with conn.cursor() as cur:
+            row = cur.execute(
+                """UPDATE "Media"
+                   SET "faceStatus" = 'processing', "faceAttempts" = "faceAttempts" + 1, "updatedAt" = now()
+                   WHERE id = %s AND "faceStatus" IN ('waiting', 'failed')
+                   RETURNING "r2OriginalKey", kind, "takenAt", "faceAttempts" """,
+                (media_id,),
+            ).fetchone()
+        conn.commit()
+
+    if row is None:
+        return {"skipped": True}
+
+    orig_key, kind, existing_taken_at, attempts = row
+    if not orig_key:
+        return {"skipped": True, "reason": "no_r2_key"}
+
+    try:
+        # 2. Download from R2, orient upright, generate full/display/thumb JPEGs (GPS stripped)
+        raw = s3.get_object(Bucket=bucket, Key=orig_key)["Body"].read()
+        exif_taken = _parse_exif_taken_at(raw) if existing_taken_at is None else None
+        pil = ImageOps.exif_transpose(Image.open(io.BytesIO(raw))).convert("RGB")
+        w, h = pil.size
+
+        full_key = f"media/{media_id}/full.jpg"
+        display_key = f"media/{media_id}/display.jpg"
+        thumb_key = f"media/{media_id}/thumb.jpg"
+
+        if kind != "seed":
+            s3.put_object(Bucket=bucket, Key=full_key, Body=_jpeg_bytes(pil, None, 92), ContentType="image/jpeg")
+            s3.put_object(Bucket=bucket, Key=display_key, Body=_jpeg_bytes(pil, 2048, 85), ContentType="image/jpeg")
+            s3.put_object(Bucket=bucket, Key=thumb_key, Body=_jpeg_bytes(pil, 480, 80), ContentType="image/jpeg")
+        else:
+            s3.put_object(Bucket=bucket, Key=thumb_key, Body=_jpeg_bytes(pil, 480, 80), ContentType="image/jpeg")
+
+        # 3. Detect faces (one photo at a time per instance for OpenCV 4.x thread safety)
+        full_bgr = cv2.cvtColor(np.asarray(pil), cv2.COLOR_RGB2BGR)
+        scale = min(1.0, DETECT_MAX_SIDE / max(h, w))
+        small = (
+            cv2.resize(full_bgr, (round(w * scale), round(h * scale)), interpolation=cv2.INTER_AREA)
+            if scale < 1.0
+            else full_bgr
+        )
+        with DETECT_LOCK:
+            detector.setInputSize((small.shape[1], small.shape[0]))
+            _, dets = detector.detect(small)
+        dets = [] if dets is None else dets
+
+        # 4. Align, score quality, and embed with Flip-TTA (runs outside the DB lock!)
+        extracted = []
+        for f in dets:
+            box = f[:4] / scale
+            lm = (f[4:14].reshape(5, 2) / scale).astype(np.float32)
+            M, _ = cv2.estimateAffinePartial2D(lm, ARCFACE_DST, method=cv2.LMEDS)
+            if M is None:
+                continue
+            crop = cv2.warpAffine(full_bgr, M, (112, 112), borderValue=0)
+            gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
+            bright = float(gray.mean())
+            sharp = float(cv2.Laplacian(gray, cv2.CV_64F).var())
+            det_score = float(f[14])
+
+            emb, emb_norm = _embed_tta_with_norm(crop)
+            state, quality, reason = assess_face_quality(
+                box,
+                lm,
+                det_score,
+                bright,
+                sharp,
+                emb_norm=emb_norm,
+                frame_area=float(w * h),
+            )
+
+            norm_box = (
+                max(0.0, float(box[0]) / w),
+                max(0.0, float(box[1]) / h),
+                min(1.0, float(box[2]) / w),
+                min(1.0, float(box[3]) / h),
+            )
+            norm_lm = [[float(p[0]) / w, float(p[1]) / h] for p in lm]
+            extracted.append((norm_box, norm_lm, det_score, quality, reason, state, emb))
+
+        # 5. Group & auto-tag via O(top-10) pgvector centroid lookups under pg_advisory_xact_lock
+        auto_tagged = 0
+        with _db() as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT pg_advisory_xact_lock(%s)", (GROUPING_LOCK_KEY,))
+                params = _load_settings(cur)
+
+                # Snapshot old group IDs and guest declines before clearing unlocked faces on reprocess
+                old_unlocked_rows = cur.execute(
+                    """SELECT f.id, f."groupId", f."boxX", f."boxY", f."boxW", f."boxH"
+                       FROM "Face" f
+                       WHERE f."mediaId" = %s AND f."isLocked" = false""",
+                    (media_id,),
+                ).fetchall()
+                old_group_ids = {r[1] for r in old_unlocked_rows if r[1]}
+                prior_declines_by_box: list[tuple[tuple[float, float, float, float], set[str]]] = []
+                if old_unlocked_rows:
+                    old_face_ids = [r[0] for r in old_unlocked_rows]
+                    decline_map: dict[str, set[str]] = {}
+                    for fid, gid in cur.execute(
+                        """SELECT "faceId", "guestId" FROM "FaceDecline" WHERE "faceId" = ANY(%s)""",
+                        (old_face_ids,),
+                    ).fetchall():
+                        decline_map.setdefault(fid, set()).add(gid)
+                    for fid, _gid, bx, by, bw, bh in old_unlocked_rows:
+                        if fid in decline_map:
+                            prior_declines_by_box.append(
+                                ((float(bx), float(by), float(bw), float(bh)), decline_map[fid])
+                            )
+
+                    cur.execute(
+                        """DELETE FROM "Face" WHERE "mediaId" = %s AND "isLocked" = false""",
+                        (media_id,),
+                    )
+                    for old_gid in old_group_ids:
+                        _refresh_group_centroid(cur, old_gid)
+
+                # Locked faces & groups already present in this photo
+                locked_rows = cur.execute(
+                    """SELECT "groupId", "boxX", "boxY", "boxW", "boxH"
+                       FROM "Face"
+                       WHERE "mediaId" = %s AND "isLocked" = true""",
+                    (media_id,),
+                ).fetchall()
+                used_group_ids = {r[0] for r in locked_rows if r[0]}
+                locked_boxes = [
+                    (float(r[1]), float(r[2]), float(r[3]), float(r[4])) for r in locked_rows
+                ]
+                existing_guest_ids = {
+                    r[0]
+                    for r in cur.execute(
+                        """SELECT "guestId" FROM "Tag" WHERE "mediaId" = %s""",
+                        (media_id,),
+                    ).fetchall()
+                }
+
+                # Process higher-quality faces first
+                extracted.sort(key=lambda item: (item[5] == "grouped", item[3]), reverse=True)
+
+                for norm_box, norm_lm, det_score, quality, reason, state, emb in extracted:
+                    # Preserve already-locked faces on reprocess without creating duplicate boxes
+                    if any(_box_iou(norm_box, lb) >= 0.5 for lb in locked_boxes):
+                        continue
+
+                    declined_guest_ids: set[str] = set()
+                    for prev_box, prev_declines in prior_declines_by_box:
+                        if _box_iou(norm_box, prev_box) >= 0.45:
+                            declined_guest_ids |= prev_declines
+
+                    face_id = _new_id("face")
+                    assigned_gid = None
+
+                    if emb is not None and state != "dismissed":
+                        vec_str = _to_pgvec(emb)
+                        assigned_gid = _find_best_group_pgvector(
+                            cur,
+                            emb,
+                            vec_str,
+                            state,
+                            used_group_ids,
+                            existing_guest_ids,
+                            declined_guest_ids,
+                            params,
+                        )
+
+                        if assigned_gid is None and state == "grouped":
+                            assigned_gid = _new_id("fg")
+                            cur.execute(
+                                """INSERT INTO "FaceGroup"
+                                   (id, kind, "faceCount", "confirmedCount", centroid, "createdAt", "updatedAt")
+                                   VALUES (%s, 'person', 1, 0, %s::vector, now(), now())""",
+                                (assigned_gid, vec_str),
+                            )
+
+                        cur.execute(
+                            """INSERT INTO "Face"
+                               (id, "mediaId", "boxX", "boxY", "boxW", "boxH", landmarks,
+                                "detScore", "qualityScore", "qualityReason", "modelName",
+                                embedding, "groupId", state, "isLocked", "createdAt")
+                               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::vector, %s, %s, false, now())""",
+                            (
+                                face_id,
+                                media_id,
+                                norm_box[0],
+                                norm_box[1],
+                                norm_box[2],
+                                norm_box[3],
+                                psycopg.types.json.Jsonb(norm_lm),
+                                det_score,
+                                quality,
+                                reason,
+                                MODEL_NAME,
+                                vec_str,
+                                assigned_gid,
+                                state,
+                            ),
+                        )
+
+                        for declined_gid in declined_guest_ids:
+                            cur.execute(
+                                """INSERT INTO "FaceDecline" ("faceId", "guestId", "createdAt")
+                                   VALUES (%s, %s, now())
+                                   ON CONFLICT ("faceId", "guestId") DO NOTHING""",
+                                (face_id, declined_gid),
+                            )
+
+                        if assigned_gid:
+                            used_group_ids.add(assigned_gid)
+                            _refresh_group_centroid(cur, assigned_gid)
+
+                        # Auto-tag photos (never auto-tag seed/profile media)
+                        if kind == "photo":
+                            matched_guest = _decide_auto_tag_pgvector(
+                                cur, vec_str, existing_guest_ids, declined_guest_ids, params
+                            )
+                            if matched_guest:
+                                tag_id = _new_id("tag")
+                                cur.execute(
+                                    """INSERT INTO "Tag" (id, "mediaId", "guestId", "faceId", source, "createdAt")
+                                       VALUES (%s, %s, %s, %s, 'auto', now())
+                                       ON CONFLICT ("mediaId", "guestId") DO NOTHING""",
+                                    (tag_id, media_id, matched_guest, face_id),
+                                )
+                                existing_guest_ids.add(matched_guest)
+                                auto_tagged += 1
+                    else:
+                        cur.execute(
+                            """INSERT INTO "Face"
+                               (id, "mediaId", "boxX", "boxY", "boxW", "boxH", landmarks,
+                                "detScore", "qualityScore", "qualityReason", "modelName",
+                                state, "isLocked", "createdAt")
+                               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'dismissed', false, now())""",
+                            (
+                                face_id,
+                                media_id,
+                                norm_box[0],
+                                norm_box[1],
+                                norm_box[2],
+                                norm_box[3],
+                                psycopg.types.json.Jsonb(norm_lm),
+                                det_score,
+                                quality,
+                                reason,
+                                MODEL_NAME,
+                            ),
+                        )
+
+                cur.execute(
+                    """UPDATE "Media"
+                       SET "faceStatus" = 'done',
+                           "faceLastError" = null,
+                           width = %s,
+                           height = %s,
+                           "r2FullKey" = CASE WHEN kind <> 'seed' THEN %s ELSE "r2FullKey" END,
+                           "r2DisplayKey" = CASE WHEN kind <> 'seed' THEN %s ELSE "r2DisplayKey" END,
+                           "r2ThumbKey" = %s,
+                           "takenAt" = COALESCE("takenAt", %s),
+                           "updatedAt" = now()
+                       WHERE id = %s""",
+                    (w, h, full_key, display_key, thumb_key, exif_taken, media_id),
+                )
+            conn.commit()
+
+        elapsed_ms = round((time.perf_counter() - t_start) * 1000)
+        return {"faces": len(extracted), "autoTagged": auto_tagged, "ms": elapsed_ms}
+
+    except Exception as exc:
+        final = attempts >= 3
+        with _db() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """UPDATE "Media"
+                       SET "faceStatus" = %s, "faceLastError" = %s, "updatedAt" = now()
+                       WHERE id = %s""",
+                    ("failed" if final else "waiting", f"{type(exc).__name__}: {exc}"[:500], media_id),
+                )
+            conn.commit()
+        if final:
+            return {"failed": True, "error": str(exc)[:200]}
+        raise
+
+
+def regroup_all() -> dict:
+    """Nightly global regrouping preserving all locked/confirmed admin & guest decisions,
+    and refreshing every FaceGroup's pgvector centroid & confirmedCentroid.
+    """
+    with _db() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT pg_advisory_xact_lock(%s)", (GROUPING_LOCK_KEY,))
+            params = _load_settings(cur)
+
+            declines_by_face: dict[str, set[str]] = {}
+            for fid, gid in cur.execute("""SELECT "faceId", "guestId" FROM "FaceDecline" """).fetchall():
+                declines_by_face.setdefault(fid, set()).add(gid)
+
+            locked_groups: dict[str, GroupState] = {}
+            for gid, guest_id, kind in cur.execute(
+                """SELECT id, "guestId", kind FROM "FaceGroup"
+                   WHERE "guestId" IS NOT NULL OR kind <> 'person'"""
+            ).fetchall():
+                locked_groups[gid] = GroupState(group_id=gid, guest_id=guest_id, kind=kind)
+
+            all_faces: list[FaceRecord] = []
+            original_group_by_face: dict[str, str | None] = {}
+            for fid, mid, gid, state, q, emb_raw, is_locked in cur.execute(
+                """SELECT id, "mediaId", "groupId", state, "qualityScore", embedding::text, "isLocked"
+                   FROM "Face"
+                   WHERE embedding IS NOT NULL AND "modelName" = %s AND state <> 'dismissed'""",
+                (MODEL_NAME,),
+            ).fetchall():
+                emb = l2_normalize(_from_pgvec(emb_raw))
+                original_group_by_face[fid] = gid
+                rec = FaceRecord(
+                    face_id=fid,
+                    media_id=mid,
+                    embedding=emb,
+                    state=state,
+                    quality=float(q),
+                    is_locked=bool(is_locked),
+                    group_id=gid,
+                    declined_guest_ids=declines_by_face.get(fid, set()),
+                )
+                all_faces.append(rec)
+                if is_locked and gid and gid in locked_groups:
+                    lg = locked_groups[gid]
+                    lg.face_ids.append(fid)
+                    lg.media_ids.add(mid)
+                    lg.embeddings.append(emb)
+                    lg.weights.append(max(0.2, float(q)))
+                    lg.confirmed_media_ids.add(mid)
+                    lg.confirmed_embeddings.append(emb)
+
+            new_groups = regroup_all_faces(all_faces, locked_groups, params=params)
+
+            existing_ids = set(locked_groups.keys())
+            id_map: dict[str, str] = {}
+            update_group_rows: list[tuple] = []
+            insert_group_rows: list[tuple] = []
+            for gid, grp in new_groups.items():
+                c = grp.centroid()
+                cc = grp.confirmed_centroid()
+                c_vec = _to_pgvec(c) if c is not None else None
+                cc_vec = _to_pgvec(cc) if cc is not None else None
+                if gid in existing_ids:
+                    id_map[gid] = gid
+                    update_group_rows.append(
+                        (len(grp.face_ids), len(grp.confirmed_media_ids), c_vec, cc_vec, gid)
+                    )
+                else:
+                    real_id = _new_id("fg")
+                    insert_group_rows.append((real_id, len(grp.face_ids), c_vec))
+                    id_map[gid] = real_id
+
+            if update_group_rows:
+                cur.executemany(
+                    """UPDATE "FaceGroup"
+                       SET "faceCount" = %s,
+                           "confirmedCount" = %s,
+                           centroid = %s::vector,
+                           "confirmedCentroid" = %s::vector,
+                           "updatedAt" = now()
+                       WHERE id = %s""",
+                    update_group_rows,
+                )
+            if insert_group_rows:
+                cur.executemany(
+                    """INSERT INTO "FaceGroup"
+                       (id, kind, "faceCount", "confirmedCount", centroid, "confirmedCentroid", "createdAt", "updatedAt")
+                       VALUES (%s, 'person', %s, 0, %s::vector, NULL, now(), now())""",
+                    insert_group_rows,
+                )
+
+            # Single batched UPDATE for all changed unlocked faces (1 DB round-trip instead of O(N))
+            changed_face_ids: list[str] = []
+            changed_group_ids: list[str | None] = []
+            for face in all_faces:
+                if face.is_locked:
+                    continue
+                target_gid = id_map.get(face.group_id) if face.group_id else None
+                if target_gid != original_group_by_face.get(face.face_id):
+                    changed_face_ids.append(face.face_id)
+                    changed_group_ids.append(target_gid)
+
+            if changed_face_ids:
+                cur.execute(
+                    """UPDATE "Face" AS f
+                       SET "groupId" = u.gid
+                       FROM unnest(%s::text[], %s::text[]) AS u(id, gid)
+                       WHERE f.id = u.id""",
+                    (changed_face_ids, changed_group_ids),
+                )
+
+            cur.execute(
+                """DELETE FROM "FaceGroup" fg
+                   WHERE fg."guestId" IS NULL AND fg.kind = 'person'
+                     AND NOT EXISTS (SELECT 1 FROM "Face" f WHERE f."groupId" = fg.id)"""
+            )
+        conn.commit()
+    return {"regroupedFaces": len(all_faces), "groups": len(new_groups)}

@@ -642,15 +642,17 @@ model Face {
 }
 
 model FaceGroup {
-  id             String   @id @default(cuid())
-  guestId        String?
-  guest          Guest?   @relation(fields: [guestId], references: [id], onDelete: SetNull)
-  kind           String   @default("person") // person | not_a_guest | not_a_face
-  faceCount      Int      @default(0)
-  confirmedCount Int      @default(0)
-  faces          Face[]
-  createdAt      DateTime @default(now())
-  updatedAt      DateTime @updatedAt
+  id                String                       @id @default(cuid())
+  guestId           String?
+  guest             Guest?                       @relation(fields: [guestId], references: [id], onDelete: SetNull)
+  kind              String                       @default("person") // person | not_a_guest | not_a_face
+  faceCount         Int                          @default(0)
+  confirmedCount    Int                          @default(0)
+  centroid          Unsupported("vector(512)")?
+  confirmedCentroid Unsupported("vector(512)")?
+  faces             Face[]
+  createdAt         DateTime                     @default(now())
+  updatedAt         DateTime                     @updatedAt
 
   @@index([guestId])
   @@index([kind, faceCount])
@@ -711,7 +713,7 @@ model Comment {
 
 model FaceSettings {
   id                      String   @id @default("default")
-  groupingCutoff          Float    @default(0.62)
+  groupingCutoff          Float    @default(0.54)
   autoTagCutoff           Float    @default(0.52)
   askBandTop              Float    @default(0.58)
   confirmationsNeeded     Int      @default(3)

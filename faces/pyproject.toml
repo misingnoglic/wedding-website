@@ -1,0 +1,22 @@
+[project]
+name = "photo-feed-faces"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.117.1,<1",
+    "vercel-queue==0.11.2",
+    "opencv-python-headless>=4.10,<5",
+    "onnxruntime>=1.19,<2",
+    "numpy>=1.26,<3",
+    "pillow>=10.4,<12",
+    "pillow-heif>=0.18,<2",
+    "psycopg[binary]>=3.2,<4",
+    "boto3>=1.35,<2",
+]
+
+[tool.vercel]
+entrypoint = "main:app"
+
+[[tool.vercel.subscribers]]
+entrypoint = "worker"
+topics = ["faces"]
