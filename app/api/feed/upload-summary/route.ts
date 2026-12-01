@@ -24,7 +24,7 @@ export async function GET(req: Request) {
   const [settings, mediaRows] = await Promise.all([
     db.faceSettings.findUnique({ where: { id: 'default' } }),
     db.media.findMany({
-      where: { id: { in: mediaIds }, kind: 'photo' },
+      where: { id: { in: mediaIds }, kind: 'photo', post: { hiddenAt: null } },
       include: {
         tags: {
           include: { guest: { select: { id: true, name: true } } },
