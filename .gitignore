@@ -49,3 +49,5 @@ next-env.d.ts
 prisma/seed.ts
 
 scratch/*
+__pycache__/
+*.pyc

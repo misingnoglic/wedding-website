@@ -12,7 +12,11 @@ BOOT = time.time()
 
 def _check_secret(secret: str | None) -> None:
     expected = os.environ.get("FACE_SERVICE_SECRET")
-    if expected and secret != expected:
+    if not expected:
+        if os.environ.get("VERCEL_ENV") == "production":
+            raise HTTPException(status_code=503, detail="FACE_SERVICE_SECRET is not configured")
+        return
+    if secret != expected:
         raise HTTPException(status_code=401, detail="Unauthorized")
 
 
