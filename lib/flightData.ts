@@ -157,31 +157,38 @@ export const toReportRecord = <R extends { guest: { familyId: string } }>({ gues
 
 const boardGuest = { id: true, name: true, family: { select: { name: true } } } as const
 const toBoardGuest = (g: { id: string; name: string; family: { name: string } }) => ({ id: g.id, name: g.name, familyName: g.family.name })
+const notDeclined: Prisma.GuestWhereInput = { OR: [{ isAttendingWedding: null }, { isAttendingWedding: true }] }
 
 /**
  * Every flight with a guest on it, split into arrivals and departures, each with its guests, their
  * reported times and the times everyone sees (no viewer); plus guests' flight entries that can't be
- * linked to a flight (a number without a valid date, or the other way round).
+ * linked to a flight (a number without a valid date, or the other way round). Guests who declined
+ * the wedding, and their reports, are left out; those who haven't answered yet stay.
  */
 export async function loadFlightBoard() {
   const [rows, entered] = await Promise.all([
     db.flight.findMany({
-      where: hasGuests,
+      where: { OR: [{ arrivalGuests: { some: notDeclined } }, { departureGuests: { some: notDeclined } }] },
       omit: { apiRaw: true },
       include: {
-        arrivalGuests: { select: boardGuest, orderBy: { name: 'asc' } },
-        departureGuests: { select: boardGuest, orderBy: { name: 'asc' } },
-        reports: reportsWithFamily,
+        arrivalGuests: { where: notDeclined, select: boardGuest, orderBy: { name: 'asc' } },
+        departureGuests: { where: notDeclined, select: boardGuest, orderBy: { name: 'asc' } },
+        reports: { where: { guest: notDeclined }, ...reportsWithFamily },
       },
       orderBy: [{ date: 'asc' }, { flightNumber: 'asc' }],
     }),
     db.guest.findMany({
       where: {
-        OR: [
-          { arrivalFlightNumber: { not: null } },
-          { arrivalDate: { not: null } },
-          { departureFlightNumber: { not: null } },
-          { departureDate: { not: null } },
+        AND: [
+          notDeclined,
+          {
+            OR: [
+              { arrivalFlightNumber: { not: null } },
+              { arrivalDate: { not: null } },
+              { departureFlightNumber: { not: null } },
+              { departureDate: { not: null } },
+            ],
+          },
         ],
       },
       select: { ...boardGuest, arrivalFlightNumber: true, arrivalDate: true, departureFlightNumber: true, departureDate: true },
