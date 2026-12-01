@@ -178,12 +178,26 @@ def _refresh_group_centroid(cur, group_id: str) -> None:
     )
 
 
+def _box_iou(a: tuple[float, float, float, float], b: tuple[float, float, float, float]) -> float:
+    ax1, ay1, aw, ah = a
+    bx1, by1, bw, bh = b
+    ax2, ay2 = ax1 + aw, ay1 + ah
+    bx2, by2 = bx1 + bw, by1 + bh
+    ix1, iy1 = max(ax1, bx1), max(ay1, by1)
+    ix2, iy2 = min(ax2, bx2), min(ay2, by2)
+    inter = max(0.0, ix2 - ix1) * max(0.0, iy2 - iy1)
+    union = aw * ah + bw * bh - inter
+    return inter / union if union > 0.0 else 0.0
+
+
 def _find_best_group_pgvector(
     cur,
     emb: np.ndarray,
     vec_str: str,
     state: str,
     used_group_ids: set[str],
+    existing_guest_ids: set[str],
+    declined_guest_ids: set[str],
     params: GroupingParams,
 ) -> str | None:
     """Find the closest valid FaceGroup via pgvector top-10 search + complete-link guard.
@@ -193,7 +207,7 @@ def _find_best_group_pgvector(
     """
     cutoff = params.grouping_cutoff if state == "grouped" else params.unsure_join_cutoff
     candidates = cur.execute(
-        """SELECT id, centroid <=> %s::vector AS dist
+        """SELECT id, "guestId", centroid <=> %s::vector AS dist
            FROM "FaceGroup"
            WHERE kind = 'person' AND centroid IS NOT NULL
            ORDER BY centroid <=> %s::vector
@@ -201,10 +215,12 @@ def _find_best_group_pgvector(
         (vec_str, vec_str),
     ).fetchall()
 
-    for gid, dist in candidates:
+    for gid, guest_id, dist in candidates:
         if float(dist) >= cutoff:
             break
         if gid in used_group_ids:
+            continue
+        if guest_id and (guest_id in existing_guest_ids or guest_id in declined_guest_ids):
             continue
 
         # Complete-linkage guard: check max distance against members of this single candidate group
@@ -227,9 +243,14 @@ def _decide_auto_tag_pgvector(
     cur,
     vec_str: str,
     existing_guest_ids: set[str],
+    declined_guest_ids: set[str],
     params: GroupingParams,
 ) -> str | None:
-    """Query top 5 named FaceGroups via pgvector and apply auto-tag cutoff + 2nd-best margin."""
+    """Query top 5 named FaceGroups via pgvector and apply auto-tag cutoff + 2nd-best margin.
+
+    Ranks all named guests BEFORE checking existing_guest_ids / declined_guest_ids so an
+    already-tagged #1 match is never dropped to promote #2 (e.g. a sibling).
+    """
     rows = cur.execute(
         """SELECT "guestId", "confirmedCount",
                   COALESCE("confirmedCentroid", centroid) <=> %s::vector AS dist
@@ -242,12 +263,14 @@ def _decide_auto_tag_pgvector(
         (vec_str, vec_str),
     ).fetchall()
 
-    eligible = [(gid, int(conf), float(dist)) for gid, conf, dist in rows if gid not in existing_guest_ids]
-    if not eligible:
+    if not rows:
         return None
 
-    best_guest, best_conf, best_dist = eligible[0]
-    second_dist = eligible[1][2] if len(eligible) > 1 else 2.0
+    best_guest, best_conf, best_dist = rows[0][0], int(rows[0][1]), float(rows[0][2])
+    if best_guest in existing_guest_ids or best_guest in declined_guest_ids:
+        return None
+
+    second_dist = float(rows[1][2]) if len(rows) > 1 else 2.0
     margin = second_dist - best_dist
 
     if (
@@ -355,20 +378,47 @@ def process_media(media_id: str) -> dict:
                 cur.execute("SELECT pg_advisory_xact_lock(%s)", (GROUPING_LOCK_KEY,))
                 params = _load_settings(cur)
 
-                # Clear previous unlocked faces if reprocessing
-                cur.execute(
-                    """DELETE FROM "Face" WHERE "mediaId" = %s AND "isLocked" = false""",
+                # Snapshot old group IDs and guest declines before clearing unlocked faces on reprocess
+                old_unlocked_rows = cur.execute(
+                    """SELECT f.id, f."groupId", f."boxX", f."boxY", f."boxW", f."boxH"
+                       FROM "Face" f
+                       WHERE f."mediaId" = %s AND f."isLocked" = false""",
                     (media_id,),
-                )
+                ).fetchall()
+                old_group_ids = {r[1] for r in old_unlocked_rows if r[1]}
+                prior_declines_by_box: list[tuple[tuple[float, float, float, float], set[str]]] = []
+                if old_unlocked_rows:
+                    old_face_ids = [r[0] for r in old_unlocked_rows]
+                    decline_map: dict[str, set[str]] = {}
+                    for fid, gid in cur.execute(
+                        """SELECT "faceId", "guestId" FROM "FaceDecline" WHERE "faceId" = ANY(%s)""",
+                        (old_face_ids,),
+                    ).fetchall():
+                        decline_map.setdefault(fid, set()).add(gid)
+                    for fid, _gid, bx, by, bw, bh in old_unlocked_rows:
+                        if fid in decline_map:
+                            prior_declines_by_box.append(
+                                ((float(bx), float(by), float(bw), float(bh)), decline_map[fid])
+                            )
 
-                # Groups already present in this photo (locked faces or prior faces in this loop)
-                used_group_ids = {
-                    r[0]
-                    for r in cur.execute(
-                        """SELECT "groupId" FROM "Face" WHERE "mediaId" = %s AND "groupId" IS NOT NULL""",
+                    cur.execute(
+                        """DELETE FROM "Face" WHERE "mediaId" = %s AND "isLocked" = false""",
                         (media_id,),
-                    ).fetchall()
-                }
+                    )
+                    for old_gid in old_group_ids:
+                        _refresh_group_centroid(cur, old_gid)
+
+                # Locked faces & groups already present in this photo
+                locked_rows = cur.execute(
+                    """SELECT "groupId", "boxX", "boxY", "boxW", "boxH"
+                       FROM "Face"
+                       WHERE "mediaId" = %s AND "isLocked" = true""",
+                    (media_id,),
+                ).fetchall()
+                used_group_ids = {r[0] for r in locked_rows if r[0]}
+                locked_boxes = [
+                    (float(r[1]), float(r[2]), float(r[3]), float(r[4])) for r in locked_rows
+                ]
                 existing_guest_ids = {
                     r[0]
                     for r in cur.execute(
@@ -381,13 +431,29 @@ def process_media(media_id: str) -> dict:
                 extracted.sort(key=lambda item: (item[5] == "grouped", item[3]), reverse=True)
 
                 for norm_box, norm_lm, det_score, quality, reason, state, emb in extracted:
+                    # Preserve already-locked faces on reprocess without creating duplicate boxes
+                    if any(_box_iou(norm_box, lb) >= 0.5 for lb in locked_boxes):
+                        continue
+
+                    declined_guest_ids: set[str] = set()
+                    for prev_box, prev_declines in prior_declines_by_box:
+                        if _box_iou(norm_box, prev_box) >= 0.45:
+                            declined_guest_ids |= prev_declines
+
                     face_id = _new_id("face")
                     assigned_gid = None
 
                     if emb is not None and state != "dismissed":
                         vec_str = _to_pgvec(emb)
                         assigned_gid = _find_best_group_pgvector(
-                            cur, emb, vec_str, state, used_group_ids, params
+                            cur,
+                            emb,
+                            vec_str,
+                            state,
+                            used_group_ids,
+                            existing_guest_ids,
+                            declined_guest_ids,
+                            params,
                         )
 
                         if assigned_gid is None and state == "grouped":
@@ -423,6 +489,14 @@ def process_media(media_id: str) -> dict:
                             ),
                         )
 
+                        for declined_gid in declined_guest_ids:
+                            cur.execute(
+                                """INSERT INTO "FaceDecline" (id, "faceId", "guestId", "createdAt")
+                                   VALUES (%s, %s, %s, now())
+                                   ON CONFLICT ("faceId", "guestId") DO NOTHING""",
+                                (_new_id("fd"), face_id, declined_gid),
+                            )
+
                         if assigned_gid:
                             used_group_ids.add(assigned_gid)
                             _refresh_group_centroid(cur, assigned_gid)
@@ -430,7 +504,7 @@ def process_media(media_id: str) -> dict:
                         # Auto-tag photos (never auto-tag seed/profile media)
                         if kind == "photo":
                             matched_guest = _decide_auto_tag_pgvector(
-                                cur, vec_str, existing_guest_ids, params
+                                cur, vec_str, existing_guest_ids, declined_guest_ids, params
                             )
                             if matched_guest:
                                 tag_id = _new_id("tag")
