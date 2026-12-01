@@ -2,6 +2,30 @@ import { NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { getOptionalSession } from '@/lib/auth'
 
+async function refreshFaceGroupStats(groupId: string): Promise<void> {
+  const [faceCount, confirmedMedia] = await Promise.all([
+    db.face.count({ where: { groupId } }),
+    db.face.findMany({
+      where: { groupId, isLocked: true },
+      select: { mediaId: true },
+      distinct: ['mediaId'],
+    }),
+  ])
+
+  await db.faceGroup.update({
+    where: { id: groupId },
+    data: { faceCount, confirmedCount: confirmedMedia.length },
+  })
+
+  await db.$executeRaw`
+    UPDATE "FaceGroup"
+    SET centroid = (SELECT AVG(embedding) FROM "Face" WHERE "groupId" = ${groupId} AND embedding IS NOT NULL),
+        "confirmedCentroid" = (SELECT AVG(embedding) FROM "Face" WHERE "groupId" = ${groupId} AND "isLocked" = true AND embedding IS NOT NULL),
+        "updatedAt" = now()
+    WHERE id = ${groupId}
+  `
+}
+
 export async function POST(req: Request) {
   const session = await getOptionalSession()
   if (!session) {
@@ -38,7 +62,32 @@ export async function POST(req: Request) {
 
   const source = body.faceId ? 'confirmed' : 'manual'
 
+  const existingTagForGuest = await db.tag.findUnique({
+    where: { mediaId_guestId: { mediaId: media.id, guestId: targetGuest.id } },
+    select: { id: true },
+  })
+
   if (body.faceId) {
+    // Ensure the face actually belongs to this photo
+    const face = await db.face.findFirst({
+      where: { id: body.faceId, mediaId: media.id },
+      select: { id: true, groupId: true },
+    })
+    if (!face) {
+      return NextResponse.json({ error: 'Face does not belong to this photo' }, { status: 400 })
+    }
+
+    const priorGroupId = face.groupId
+
+    // Remove any previous guest's tag attached to this same face (e.g. retagging Bob -> Carol)
+    await db.tag.deleteMany({
+      where: {
+        mediaId: media.id,
+        faceId: body.faceId,
+        NOT: { guestId: targetGuest.id },
+      },
+    })
+
     // Clear any prior accidental decline for this (face, guest) pair
     await db.faceDecline.deleteMany({
       where: { faceId: body.faceId, guestId: targetGuest.id },
@@ -64,28 +113,10 @@ export async function POST(req: Request) {
       },
     })
 
-    const [faceCount, confirmedMedia] = await Promise.all([
-      db.face.count({ where: { groupId: group.id } }),
-      db.face.findMany({
-        where: { groupId: group.id, isLocked: true },
-        select: { mediaId: true },
-        distinct: ['mediaId'],
-      }),
-    ])
-
-    await db.faceGroup.update({
-      where: { id: group.id },
-      data: { faceCount, confirmedCount: confirmedMedia.length },
-    })
-
-    // Refresh pgvector centroids so the next photo auto-tags immediately
-    await db.$executeRaw`
-      UPDATE "FaceGroup"
-      SET centroid = (SELECT AVG(embedding) FROM "Face" WHERE "groupId" = ${group.id} AND embedding IS NOT NULL),
-          "confirmedCentroid" = (SELECT AVG(embedding) FROM "Face" WHERE "groupId" = ${group.id} AND "isLocked" = true AND embedding IS NOT NULL),
-          "updatedAt" = now()
-      WHERE id = ${group.id}
-    `
+    await refreshFaceGroupStats(group.id)
+    if (priorGroupId && priorGroupId !== group.id) {
+      await refreshFaceGroupStats(priorGroupId)
+    }
   }
 
   const tag = await db.tag.upsert({
@@ -104,8 +135,8 @@ export async function POST(req: Request) {
     },
   })
 
-  // Queue a batched notification for the tagged guest's family (skip self-tags)
-  if (media.kind === 'photo' && targetGuest.familyId !== session.family.id) {
+  // Queue a batched notification only for newly-added tags (skip self-tags and re-confirms)
+  if (!existingTagForGuest && media.kind === 'photo' && targetGuest.familyId !== session.family.id) {
     await db.notificationQueue
       .create({
         data: {
@@ -155,6 +186,10 @@ export async function DELETE(req: Request) {
   await db.tag.delete({ where: { id: existing.id } })
 
   if (existing.faceId) {
+    const face = await db.face.findUnique({
+      where: { id: existing.faceId },
+      select: { groupId: true },
+    })
     await db.faceDecline.upsert({
       where: { faceId_guestId: { faceId: existing.faceId, guestId: body.guestId } },
       update: {},
@@ -162,8 +197,11 @@ export async function DELETE(req: Request) {
     })
     await db.face.update({
       where: { id: existing.faceId },
-      data: { isLocked: false },
+      data: { isLocked: false, groupId: null },
     })
+    if (face?.groupId) {
+      await refreshFaceGroupStats(face.groupId)
+    }
   }
 
   return NextResponse.json({
