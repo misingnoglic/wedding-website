@@ -18,6 +18,7 @@ export type AuditEventType =
   | 'SMS_SENT'
   | 'ITINERARY_UPDATED'
   | 'FLIGHT_UPDATED'
+  | 'FLIGHT_CHANGED'
   | 'SYSTEM'
 
 export interface LogAuditParams {

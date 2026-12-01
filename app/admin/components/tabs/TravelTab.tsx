@@ -5,13 +5,12 @@ import type { FlightBoard, FlightOnBoard } from '@/lib/flightData'
 import { CABO_TZ, utcToLocal } from '@/lib/flightLookup'
 import { attentionReasons, caboTime, conflictingReports, timeGroups, type Attention } from '@/lib/flights'
 import { formatDate, formatTime, formatTimeRange } from '@/lib/itinerary'
-import { AuditEventItem, FlatGuest } from '../../types'
+import { FlatGuest } from '../../types'
 import FlightCard, { shortDate } from '../travel/FlightCard'
 
 interface TravelTabProps {
   guests: FlatGuest[]
   flights: FlightBoard
-  airlineChanges: AuditEventItem[] // From "Refresh from airline data"
   onOpenEditGuest: (guest: FlatGuest) => void
 }
 
@@ -26,7 +25,7 @@ const ATTENTION: Record<Attention, string> = {
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
 const card = 'bg-white rounded-2xl border border-zinc-200/80 shadow-sm p-4 sm:p-6 space-y-4'
 
-export default function TravelTab({ guests, flights, airlineChanges, onOpenEditGuest }: TravelTabProps) {
+export default function TravelTab({ guests, flights, onOpenEditGuest }: TravelTabProps) {
   const guestsById = useMemo(() => new Map(guests.map((g) => [g.id, g])), [guests])
   const attending = guests.filter((g) => g.isAttendingWedding === true)
 
@@ -41,7 +40,6 @@ export default function TravelTab({ guests, flights, airlineChanges, onOpenEditG
     .map((flight) => ({ flight, reasons: attentionReasons(flight, flight.times) }))
     .filter((a) => a.reasons.length)
     .sort((a, b) => caboTime(a.flight).date.localeCompare(caboTime(b.flight).date))
-  const recentChanges = airlineChanges.slice(0, 5)
 
   // Keyed on adminUpdatedAt so a card's edit form starts over once its admin times change
   const flightCard = (flight: FlightOnBoard, extra?: { showDay: true; children: ReactNode }) => (
@@ -89,7 +87,7 @@ export default function TravelTab({ guests, flights, airlineChanges, onOpenEditG
 
   return (
     <div className="space-y-6">
-      {(needsAttention.length > 0 || flights.unusable.length > 0 || recentChanges.length > 0) && (
+      {(needsAttention.length > 0 || flights.unusable.length > 0 || flights.airlineChanges.length > 0) && (
         <div className={`${card} border-amber-300/80`}>
           <div className="border-b border-zinc-100 pb-3">
             <h3 className="text-lg font-sans text-black">Needs attention</h3>
@@ -146,12 +144,12 @@ export default function TravelTab({ guests, flights, airlineChanges, onOpenEditG
             </div>
           )}
 
-          {recentChanges.length > 0 && (
+          {flights.airlineChanges.length > 0 && (
             <div className="space-y-1">
               <h4 className="text-sm font-semibold font-sans text-black">Recent airline changes</h4>
-              {recentChanges.map((e) => (
+              {flights.airlineChanges.map((e) => (
                 <p key={e.id} className="text-xs font-karla text-zinc-700">
-                  <span className="text-zinc-400">{shortDate(utcToLocal(new Date(e.createdAt).toISOString(), CABO_TZ).date)}:</span> {e.description}
+                  <span className="text-zinc-400">{shortDate(utcToLocal(e.createdAt.toISOString(), CABO_TZ).date)}:</span> {e.description}
                 </p>
               ))}
             </div>

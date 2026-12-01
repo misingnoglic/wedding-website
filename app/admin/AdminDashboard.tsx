@@ -482,7 +482,6 @@ export default function AdminDashboard({
         <TravelTab
           guests={allGuests}
           flights={flights}
-          airlineChanges={initialAuditEvents.filter((e) => e.eventType === 'FLIGHT_UPDATED' && e.description.startsWith('Airline data for '))}
           onOpenEditGuest={(g) => setEditGuestTarget(g)}
         />
       )}

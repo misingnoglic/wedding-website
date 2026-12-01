@@ -123,7 +123,7 @@ export async function refreshFlightAndRecord(flightId: string, actorName: string
     await logAuditEvent({
       actorType: 'ADMIN',
       actorName,
-      eventType: 'FLIGHT_UPDATED',
+      eventType: 'FLIGHT_CHANGED',
       description: `Airline data for ${flightLabel(flight)} changed: ${changes}.`,
       details: { flightId, apiNote: flight.apiNote },
     })
@@ -162,11 +162,12 @@ const notDeclined: Prisma.GuestWhereInput = { OR: [{ isAttendingWedding: null },
 /**
  * Every flight with a guest on it, split into arrivals and departures, each with its guests, their
  * reported times and the times everyone sees (no viewer); plus guests' flight entries that can't be
- * linked to a flight (a number without a valid date, or the other way round). Guests who declined
- * the wedding, and their reports, are left out; those who haven't answered yet stay.
+ * linked to a flight (a number without a valid date, or the other way round); plus the latest
+ * airline changes. Guests who declined the wedding, and their reports, are left out; those who
+ * haven't answered yet stay.
  */
 export async function loadFlightBoard() {
-  const [rows, entered] = await Promise.all([
+  const [rows, entered, airlineChanges] = await Promise.all([
     db.flight.findMany({
       where: { OR: [{ arrivalGuests: { some: notDeclined } }, { departureGuests: { some: notDeclined } }] },
       omit: { apiRaw: true },
@@ -194,6 +195,12 @@ export async function loadFlightBoard() {
       select: { ...boardGuest, arrivalFlightNumber: true, arrivalDate: true, departureFlightNumber: true, departureDate: true },
       orderBy: { name: 'asc' },
     }),
+    db.auditEvent.findMany({
+      where: { eventType: 'FLIGHT_CHANGED' },
+      select: { id: true, createdAt: true, description: true },
+      orderBy: { createdAt: 'desc' },
+      take: 5,
+    }),
   ])
   const flights = rows.map(({ arrivalGuests, departureGuests, ...f }) => {
     const reports = f.reports.map(toReportRecord)
@@ -208,6 +215,7 @@ export async function loadFlightBoard() {
     arrivals: flights.filter((f) => f.direction === 'ARRIVAL'),
     departures: flights.filter((f) => f.direction === 'DEPARTURE'),
     unusable: entered.flatMap((g) => unusableFlightEntries(g).map((entry) => ({ ...entry, guest: toBoardGuest(g) }))),
+    airlineChanges,
   }
 }
 
