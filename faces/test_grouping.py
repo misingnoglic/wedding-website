@@ -1,3 +1,5 @@
+import json
+import os
 import unittest
 import numpy as np
 
@@ -210,6 +212,150 @@ class TestGrouping(unittest.TestCase):
         self.assertEqual(state_fg, "grouped")
         self.assertEqual(state_bg, "grouped")
         self.assertGreater(q_fg, q_bg + 0.25)
+
+    def _load_sibling_fixture(self) -> tuple[list[FaceRecord], list[FaceRecord]]:
+        fixture_path = os.path.join(
+            os.path.dirname(__file__), "fixtures", "sibling_regression_embeddings.json"
+        )
+        with open(fixture_path) as fp:
+            data = json.load(fp)
+
+        def to_records(items, prefix):
+            out = []
+            for idx, item in enumerate(items):
+                emb = l2_normalize(np.array(item["emb"], dtype=np.float32))
+                out.append(
+                    FaceRecord(
+                        face_id=f"{prefix}_{idx}",
+                        media_id=item["media_id"],
+                        embedding=emb,
+                        state="grouped",
+                        quality=float(item["quality"]),
+                    )
+                )
+            return out
+
+        person_a = (
+            to_records(data["arya_mona"], "a_mona")
+            + to_records(data["arya_tanya"], "a_tanya")
+            + to_records(data["arya_jasmine"], "a_jasmine")
+        )
+        person_b = to_records(data["brother_mona"], "b_mona")
+        return person_a, person_b
+
+    def test_real_siblings_never_merge_under_regroup(self):
+        person_a, person_b = self._load_sibling_fixture()
+        a_ids = {f.face_id for f in person_a}
+        b_ids = {f.face_id for f in person_b}
+
+        # Test both with real photo IDs AND with all unique photo IDs (disabling same-photo cannot-link)
+        for mode, faces in [
+            ("real_media_ids", person_a + person_b),
+            (
+                "unique_media_ids",
+                [
+                    FaceRecord(
+                        face_id=f.face_id,
+                        media_id=f"uniq_{f.face_id}",
+                        embedding=f.embedding,
+                        state="grouped",
+                        quality=f.quality,
+                    )
+                    for f in (person_a + person_b)
+                ],
+            ),
+        ]:
+            groups = regroup_all_faces(faces, {})
+            for gid, g in groups.items():
+                g_set = set(g.face_ids)
+                self.assertFalse(
+                    (g_set & a_ids) and (g_set & b_ids),
+                    f"Sibling leak in mode={mode}, group={gid}: "
+                    f"{len(g_set & a_ids)} person_a + {len(g_set & b_ids)} person_b",
+                )
+
+            # Person A across all 3 weddings should still consolidate cleanly (>= 95% in primary cluster)
+            largest_a = max(len(set(g.face_ids) & a_ids) for g in groups.values())
+            self.assertGreaterEqual(
+                largest_a / len(a_ids),
+                0.95,
+                f"Expected >=95% of person_a faces to cluster together in mode={mode}",
+            )
+
+    def test_real_siblings_never_merge_online_in_any_order(self):
+        person_a, person_b = self._load_sibling_fixture()
+        a_ids = {f.face_id for f in person_a}
+        b_ids = {f.face_id for f in person_b}
+
+        # Interleaved order (worst-case online arrival) with unique media_ids
+        interleaved: list[FaceRecord] = []
+        for i in range(max(len(person_a), len(person_b))):
+            if i < len(person_a):
+                interleaved.append(person_a[i])
+            if i < len(person_b):
+                interleaved.append(person_b[i])
+
+        for order_name, seq in [
+            ("a_then_b", person_a + person_b),
+            ("b_then_a", person_b + person_a),
+            ("interleaved", interleaved),
+        ]:
+            groups: dict[str, GroupState] = {}
+            counter = 0
+            for f in seq:
+                rec = FaceRecord(
+                    face_id=f.face_id,
+                    media_id=f"online_{f.face_id}",
+                    embedding=f.embedding,
+                    state="grouped",
+                    quality=f.quality,
+                )
+                gid, _ = assign_face_to_group(rec, groups)
+                if gid is None:
+                    counter += 1
+                    gid = f"g{counter}"
+                    groups[gid] = GroupState(group_id=gid)
+                g = groups[gid]
+                g.face_ids.append(rec.face_id)
+                g.media_ids.add(rec.media_id)
+                g.embeddings.append(rec.embedding)
+                g.weights.append(rec.quality)
+
+            for gid, g in groups.items():
+                g_set = set(g.face_ids)
+                self.assertFalse(
+                    (g_set & a_ids) and (g_set & b_ids),
+                    f"Online sibling leak in order={order_name}, group={gid}",
+                )
+
+    def test_real_brother_never_autotags_as_person_a_when_confirmed(self):
+        person_a, person_b = self._load_sibling_fixture()
+
+        # Simulate Person A confirmed with 5 high-quality photos across weddings
+        confirmed_a = GroupState(group_id="g_person_a", guest_id="guest_a")
+        for f in person_a[:5]:
+            confirmed_a.face_ids.append(f.face_id)
+            confirmed_a.media_ids.add(f.media_id)
+            confirmed_a.confirmed_media_ids.add(f.media_id)
+            confirmed_a.embeddings.append(f.embedding)
+            confirmed_a.weights.append(f.quality)
+            confirmed_a.confirmed_embeddings.append(f.embedding)
+
+        groups = {"g_person_a": confirmed_a}
+        for bf in person_b:
+            rec = FaceRecord(
+                face_id=bf.face_id,
+                media_id=f"tagcheck_{bf.face_id}",
+                embedding=bf.embedding,
+                state="grouped",
+                quality=bf.quality,
+            )
+            decision = decide_tag_for_face(rec, groups, set())
+            self.assertNotEqual(
+                decision.action,
+                "auto_tag",
+                f"Brother face {bf.face_id} falsely auto-tagged as {decision.guest_id}",
+            )
 
 
 if __name__ == "__main__":
