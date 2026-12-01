@@ -594,6 +594,7 @@ def regroup_all() -> dict:
                 locked_groups[gid] = GroupState(group_id=gid, guest_id=guest_id, kind=kind)
 
             all_faces: list[FaceRecord] = []
+            original_group_by_face: dict[str, str | None] = {}
             for fid, mid, gid, state, q, emb_raw, is_locked in cur.execute(
                 """SELECT id, "mediaId", "groupId", state, "qualityScore", embedding::text, "isLocked"
                    FROM "Face"
@@ -601,6 +602,7 @@ def regroup_all() -> dict:
                 (MODEL_NAME,),
             ).fetchall():
                 emb = l2_normalize(_from_pgvec(emb_raw))
+                original_group_by_face[fid] = gid
                 rec = FaceRecord(
                     face_id=fid,
                     media_id=mid,
@@ -625,6 +627,8 @@ def regroup_all() -> dict:
 
             existing_ids = set(locked_groups.keys())
             id_map: dict[str, str] = {}
+            update_group_rows: list[tuple] = []
+            insert_group_rows: list[tuple] = []
             for gid, grp in new_groups.items():
                 c = grp.centroid()
                 cc = grp.confirmed_centroid()
@@ -632,33 +636,51 @@ def regroup_all() -> dict:
                 cc_vec = _to_pgvec(cc) if cc is not None else None
                 if gid in existing_ids:
                     id_map[gid] = gid
-                    cur.execute(
-                        """UPDATE "FaceGroup"
-                           SET "faceCount" = %s,
-                               "confirmedCount" = %s,
-                               centroid = %s::vector,
-                               "confirmedCentroid" = %s::vector,
-                               "updatedAt" = now()
-                           WHERE id = %s""",
-                        (len(grp.face_ids), len(grp.confirmed_media_ids), c_vec, cc_vec, gid),
+                    update_group_rows.append(
+                        (len(grp.face_ids), len(grp.confirmed_media_ids), c_vec, cc_vec, gid)
                     )
                 else:
                     real_id = _new_id("fg")
-                    cur.execute(
-                        """INSERT INTO "FaceGroup"
-                           (id, kind, "faceCount", "confirmedCount", centroid, "confirmedCentroid", "createdAt", "updatedAt")
-                           VALUES (%s, 'person', %s, 0, %s::vector, NULL, now(), now())""",
-                        (real_id, len(grp.face_ids), c_vec),
-                    )
+                    insert_group_rows.append((real_id, len(grp.face_ids), c_vec))
                     id_map[gid] = real_id
 
+            if update_group_rows:
+                cur.executemany(
+                    """UPDATE "FaceGroup"
+                       SET "faceCount" = %s,
+                           "confirmedCount" = %s,
+                           centroid = %s::vector,
+                           "confirmedCentroid" = %s::vector,
+                           "updatedAt" = now()
+                       WHERE id = %s""",
+                    update_group_rows,
+                )
+            if insert_group_rows:
+                cur.executemany(
+                    """INSERT INTO "FaceGroup"
+                       (id, kind, "faceCount", "confirmedCount", centroid, "confirmedCentroid", "createdAt", "updatedAt")
+                       VALUES (%s, 'person', %s, 0, %s::vector, NULL, now(), now())""",
+                    insert_group_rows,
+                )
+
+            # Single batched UPDATE for all changed unlocked faces (1 DB round-trip instead of O(N))
+            changed_face_ids: list[str] = []
+            changed_group_ids: list[str | None] = []
             for face in all_faces:
                 if face.is_locked:
                     continue
                 target_gid = id_map.get(face.group_id) if face.group_id else None
+                if target_gid != original_group_by_face.get(face.face_id):
+                    changed_face_ids.append(face.face_id)
+                    changed_group_ids.append(target_gid)
+
+            if changed_face_ids:
                 cur.execute(
-                    """UPDATE "Face" SET "groupId" = %s WHERE id = %s""",
-                    (target_gid, face.face_id),
+                    """UPDATE "Face" AS f
+                       SET "groupId" = u.gid
+                       FROM unnest(%s::text[], %s::text[]) AS u(id, gid)
+                       WHERE f.id = u.id""",
+                    (changed_face_ids, changed_group_ids),
                 )
 
             cur.execute(
