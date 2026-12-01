@@ -1,0 +1,819 @@
+'use client'
+
+import { useRef, useState } from 'react'
+import type { FeedMediaItem, FeedPostItem, GuestDirectoryItem } from '@/lib/feedData'
+import { eventLabel, WEDDING_EVENTS } from '@/lib/feedEvents'
+import { useUploadManager } from '@/app/components/UploadManagerProvider'
+
+interface PartyGuest {
+  id: string
+  name: string
+}
+
+interface FeedClientProps {
+  initialPosts: FeedPostItem[]
+  initialNextCursor: string | null
+  pinnedPosts: FeedPostItem[]
+  partyGuests: PartyGuest[]
+  initialActiveGuestId: string | null
+  isAdmin: boolean
+  guestDirectory: GuestDirectoryItem[]
+}
+
+function formatDate(iso: string | null): string {
+  if (!iso) return ''
+  try {
+    return new Intl.DateTimeFormat('en-US', {
+      month: 'short',
+      day: 'numeric',
+      hour: 'numeric',
+      minute: '2-digit',
+    }).format(new Date(iso))
+  } catch {
+    return ''
+  }
+}
+
+export default function FeedClient({
+  initialPosts,
+  initialNextCursor,
+  pinnedPosts,
+  partyGuests,
+  initialActiveGuestId,
+  guestDirectory,
+}: FeedClientProps) {
+  const { activeBatch, originalQuality, setOriginalQuality, startPhotoUpload } = useUploadManager()
+
+  const [posts, setPosts] = useState<FeedPostItem[]>(initialPosts)
+  const [nextCursor, setNextCursor] = useState<string | null>(initialNextCursor)
+  const [loadingMore, setLoadingMore] = useState(false)
+  const [viewMode, setViewMode] = useState<'feed' | 'grid'>('feed')
+  const [activeGuestId, setActiveGuestId] = useState<string | null>(initialActiveGuestId)
+  const [showGuestSwitcher, setShowGuestSwitcher] = useState(false)
+
+  // Composer state
+  const [selectedFiles, setSelectedFiles] = useState<File[]>([])
+  const [caption, setCaption] = useState('')
+  const [selectedEvent, setSelectedEvent] = useState<string>('AUTO')
+  const fileInputRef = useRef<HTMLInputElement>(null)
+
+  // Lightbox state
+  const [lightbox, setLightbox] = useState<{ post: FeedPostItem; mediaIndex: number } | null>(null)
+
+  // Per-post comment drafts
+  const [commentDrafts, setCommentDrafts] = useState<Record<string, string>>({})
+  const [submittingComment, setSubmittingComment] = useState<Record<string, boolean>>({})
+  const [likeInFlight, setLikeInFlight] = useState<Record<string, boolean>>({})
+
+  const activeGuest = partyGuests.find((g) => g.id === activeGuestId) ?? partyGuests[0] ?? null
+  const needsGuestChoice = partyGuests.length > 1 && !activeGuestId
+  const isUploading =
+    activeBatch !== null &&
+    (activeBatch.phase === 'preparing' ||
+      activeBatch.phase === 'uploading' ||
+      activeBatch.phase === 'saving')
+
+  async function selectPostingGuest(guestId: string) {
+    const previousGuestId = activeGuestId
+    setActiveGuestId(guestId)
+    setShowGuestSwitcher(false)
+    try {
+      const res = await fetch('/api/feed/posting-as', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ guestId }),
+      })
+      if (!res.ok) {
+        setActiveGuestId(previousGuestId)
+      }
+    } catch {
+      setActiveGuestId(previousGuestId)
+    }
+  }
+
+  function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
+    const list = e.target.files ? Array.from(e.target.files) : []
+    if (list.length > 0) {
+      setSelectedFiles((prev) => [...prev, ...list].slice(0, 50))
+    }
+    e.target.value = ''
+  }
+
+  async function handleSubmitUpload(e: React.FormEvent) {
+    e.preventDefault()
+    if (!activeGuest || selectedFiles.length === 0 || isUploading) return
+
+    const filesToUpload = selectedFiles
+    const captionToSend = caption
+    const eventToSend = selectedEvent === 'AUTO' ? null : selectedEvent
+
+    setSelectedFiles([])
+    setCaption('')
+    setSelectedEvent('AUTO')
+
+    await startPhotoUpload({
+      files: filesToUpload,
+      caption: captionToSend,
+      event: eventToSend,
+      postedByGuestId: activeGuest.id,
+      originalQuality,
+      onPostCreated: (newPost) => {
+        setPosts((prev) => [newPost, ...prev.filter((p) => p.id !== newPost.id)])
+      },
+    })
+  }
+
+  async function handleToggleLike(postId: string) {
+    if (likeInFlight[postId]) return
+    const target = posts.find((p) => p.id === postId)
+    if (!target) return
+
+    const prevLiked = target.likedByMe
+    const prevCount = target.likeCount
+    const nextLiked = !prevLiked
+
+    setLikeInFlight((prev) => ({ ...prev, [postId]: true }))
+    setPosts((prev) =>
+      prev.map((p) =>
+        p.id === postId
+          ? {
+              ...p,
+              likedByMe: nextLiked,
+              likeCount: nextLiked ? prevCount + 1 : Math.max(0, prevCount - 1),
+            }
+          : p
+      )
+    )
+    try {
+      const res = await fetch(`/api/feed/posts/${postId}/like`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ liked: nextLiked }),
+      })
+      if (res.ok) {
+        const data = (await res.json()) as { liked: boolean; likeCount: number }
+        setPosts((prev) =>
+          prev.map((p) =>
+            p.id === postId ? { ...p, likedByMe: data.liked, likeCount: data.likeCount } : p
+          )
+        )
+      } else {
+        setPosts((prev) =>
+          prev.map((p) =>
+            p.id === postId ? { ...p, likedByMe: prevLiked, likeCount: prevCount } : p
+          )
+        )
+      }
+    } catch {
+      setPosts((prev) =>
+        prev.map((p) =>
+          p.id === postId ? { ...p, likedByMe: prevLiked, likeCount: prevCount } : p
+        )
+      )
+    } finally {
+      setLikeInFlight((prev) => ({ ...prev, [postId]: false }))
+    }
+  }
+
+  async function handleAddComment(postId: string, e: React.FormEvent) {
+    e.preventDefault()
+    const body = (commentDrafts[postId] ?? '').trim()
+    if (!body || submittingComment[postId]) return
+
+    setSubmittingComment((prev) => ({ ...prev, [postId]: true }))
+    try {
+      const res = await fetch(`/api/feed/posts/${postId}/comments`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ body }),
+      })
+      if (res.ok) {
+        const data = (await res.json()) as {
+          comment: FeedPostItem['comments'][number]
+        }
+        setPosts((prev) =>
+          prev.map((p) =>
+            p.id === postId ? { ...p, comments: [...p.comments, data.comment] } : p
+          )
+        )
+        setCommentDrafts((prev) => ({ ...prev, [postId]: '' }))
+      }
+    } finally {
+      setSubmittingComment((prev) => ({ ...prev, [postId]: false }))
+    }
+  }
+
+  async function handleDeleteComment(postId: string, commentId: string) {
+    const res = await fetch(`/api/feed/comments/${commentId}`, { method: 'DELETE' })
+    if (res.ok) {
+      setPosts((prev) =>
+        prev.map((p) =>
+          p.id === postId
+            ? { ...p, comments: p.comments.filter((c) => c.id !== commentId) }
+            : p
+        )
+      )
+    }
+  }
+
+  async function handleDeletePost(postId: string) {
+    if (!window.confirm('Delete this post and its photos?')) return
+    const res = await fetch(`/api/feed/posts/${postId}`, { method: 'DELETE' })
+    if (res.ok) {
+      setPosts((prev) => prev.filter((p) => p.id !== postId))
+      if (lightbox?.post.id === postId) setLightbox(null)
+    }
+  }
+
+  async function handleLoadMore() {
+    if (!nextCursor || loadingMore) return
+    setLoadingMore(true)
+    try {
+      const res = await fetch(`/api/feed/posts?cursor=${encodeURIComponent(nextCursor)}`)
+      if (res.ok) {
+        const data = (await res.json()) as { posts: FeedPostItem[]; nextCursor: string | null }
+        setPosts((prev) => {
+          const seen = new Set(prev.map((p) => p.id))
+          return [...prev, ...data.posts.filter((p) => !seen.has(p.id))]
+        })
+        setNextCursor(data.nextCursor)
+      }
+    } finally {
+      setLoadingMore(false)
+    }
+  }
+
+  // First-visit "Who's posting?" prompt for multi-guest parties
+  if (needsGuestChoice) {
+    return (
+      <div className="bg-white/90 backdrop-blur-md rounded-2xl p-6 md:p-10 border border-zinc-200/80 shadow-sm max-w-md mx-auto text-center space-y-5">
+        <div>
+          <h2 className="text-2xl font-sans text-black">Who&apos;s posting?</h2>
+          <p className="text-sm font-karla text-zinc-500 mt-1">
+            Pick your name so your uploads, likes, and comments show up as you. You can switch anytime.
+          </p>
+        </div>
+        <div className="space-y-2.5">
+          {partyGuests.map((guest) => (
+            <button
+              key={guest.id}
+              type="button"
+              onClick={() => selectPostingGuest(guest.id)}
+              className="w-full py-3 px-4 rounded-xl border border-zinc-200 hover:border-sage hover:bg-sage/5 font-karla text-base text-black transition-colors cursor-pointer"
+            >
+              {guest.name}
+            </button>
+          ))}
+        </div>
+      </div>
+    )
+  }
+
+  // Keep guestDirectory referenced for Epic 5/7 tagger & filter extensions
+  const totalKnownGuests = guestDirectory.length
+
+  const allGridMedia: Array<{ post: FeedPostItem; media: FeedMediaItem; mediaIndex: number }> =
+    posts.flatMap((post) =>
+      post.media.map((media, mediaIndex) => ({ post, media, mediaIndex }))
+    )
+
+  return (
+    <div className="space-y-8" data-guest-count={totalKnownGuests}>
+      {/* Top toolbar: Posting as + View toggle */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2 relative">
+          {activeGuest && (
+            <button
+              type="button"
+              onClick={() => partyGuests.length > 1 && setShowGuestSwitcher((v) => !v)}
+              className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-white border border-zinc-200 text-sm font-karla text-zinc-700 ${
+                partyGuests.length > 1 ? 'hover:border-sage cursor-pointer' : ''
+              }`}
+            >
+              <span className="w-2 h-2 rounded-full bg-sage" />
+              Posting as <strong className="text-black">{activeGuest.name}</strong>
+              {partyGuests.length > 1 && <span className="text-zinc-400 text-xs">▾</span>}
+            </button>
+          )}
+          {showGuestSwitcher && partyGuests.length > 1 && (
+            <div className="absolute left-0 top-10 z-30 bg-white border border-zinc-200 rounded-xl shadow-lg py-1.5 min-w-48">
+              {partyGuests.map((g) => (
+                <button
+                  key={g.id}
+                  type="button"
+                  onClick={() => selectPostingGuest(g.id)}
+                  className={`w-full text-left px-4 py-2 text-sm font-karla hover:bg-zinc-50 cursor-pointer ${
+                    g.id === activeGuest?.id ? 'text-sage font-semibold' : 'text-zinc-700'
+                  }`}
+                >
+                  {g.name}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="inline-flex rounded-full bg-white border border-zinc-200 p-0.5 text-xs font-karla">
+          <button
+            type="button"
+            onClick={() => setViewMode('feed')}
+            className={`px-3.5 py-1.5 rounded-full transition-colors cursor-pointer ${
+              viewMode === 'feed' ? 'bg-black text-white' : 'text-zinc-600 hover:text-black'
+            }`}
+          >
+            Feed
+          </button>
+          <button
+            type="button"
+            onClick={() => setViewMode('grid')}
+            className={`px-3.5 py-1.5 rounded-full transition-colors cursor-pointer ${
+              viewMode === 'grid' ? 'bg-black text-white' : 'text-zinc-600 hover:text-black'
+            }`}
+          >
+            Grid
+          </button>
+        </div>
+      </div>
+
+      {/* Upload composer */}
+      <form
+        onSubmit={handleSubmitUpload}
+        className="bg-white/90 backdrop-blur-md rounded-2xl p-5 md:p-6 border border-zinc-200/80 shadow-sm space-y-4"
+      >
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h2 className="font-sans text-lg text-black">Share photos</h2>
+            <p className="font-karla text-xs text-zinc-500 mt-0.5">
+              Pick a whole batch at once — caption and tags are optional.
+            </p>
+          </div>
+          <div>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/*"
+              multiple
+              onChange={handleFileChange}
+              className="hidden"
+            />
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              disabled={isUploading}
+              className="w-full sm:w-auto px-5 py-2.5 bg-black text-white rounded-lg font-karla text-sm font-medium hover:bg-zinc-800 transition-colors cursor-pointer disabled:opacity-50"
+            >
+              + Pick photos
+            </button>
+          </div>
+        </div>
+
+        {selectedFiles.length > 0 && (
+          <div className="space-y-4 pt-2 border-t border-zinc-100">
+            <div className="flex items-center justify-between text-sm font-karla">
+              <span className="text-black font-medium">
+                {selectedFiles.length} photo{selectedFiles.length === 1 ? '' : 's'} selected
+              </span>
+              <button
+                type="button"
+                onClick={() => setSelectedFiles([])}
+                className="text-xs text-zinc-500 hover:text-black cursor-pointer"
+              >
+                Clear
+              </button>
+            </div>
+
+            <textarea
+              value={caption}
+              onChange={(e) => setCaption(e.target.value)}
+              placeholder="Add an optional caption..."
+              rows={2}
+              className="w-full px-3.5 py-2.5 rounded-xl border border-zinc-200 focus:border-sage focus:outline-none font-karla text-sm text-black bg-white"
+            />
+
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <label className="text-xs font-karla text-zinc-500" htmlFor="feed-event-select">
+                  Event:
+                </label>
+                <select
+                  id="feed-event-select"
+                  value={selectedEvent}
+                  onChange={(e) => setSelectedEvent(e.target.value)}
+                  className="px-3 py-1.5 rounded-lg border border-zinc-200 bg-white font-karla text-xs text-black"
+                >
+                  <option value="AUTO">Auto-detect from photo time</option>
+                  {WEDDING_EVENTS.map((ev) => (
+                    <option key={ev.id} value={ev.id}>
+                      {ev.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <label className="inline-flex items-center gap-2 text-xs font-karla text-zinc-600 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={originalQuality}
+                  onChange={(e) => setOriginalQuality(e.target.checked)}
+                  className="accent-sage"
+                />
+                Original quality (slower on roaming data)
+              </label>
+            </div>
+
+            <button
+              type="submit"
+              disabled={isUploading}
+              className="w-full py-3 bg-sage text-white rounded-xl font-karla font-medium hover:opacity-95 transition-opacity cursor-pointer disabled:opacity-50"
+            >
+              {isUploading ? 'Uploading...' : `Post ${selectedFiles.length} photo${selectedFiles.length === 1 ? '' : 's'}`}
+            </button>
+          </div>
+        )}
+
+        <p className="font-karla text-xs text-zinc-500 bg-zinc-50 rounded-xl px-3.5 py-2.5 border border-zinc-100 leading-relaxed">
+          <strong className="text-zinc-700">Photos here are tagged automatically.</strong> Face recognition matches guests in photos so everyone can find theirs. You can fix or remove a tag anytime. Only logged-in guests can see Photo Feed.
+        </p>
+      </form>
+
+      {/* Pinned posts row (up to 3) */}
+      {pinnedPosts.length > 0 && (
+        <div className="space-y-2.5">
+          <p className="text-xs font-sans uppercase tracking-widest text-zinc-400">Pinned</p>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            {pinnedPosts.map((pin) => {
+              const cover = pin.media[0]?.thumbUrl ?? pin.media[0]?.displayUrl ?? null
+              return (
+                <button
+                  key={pin.id}
+                  type="button"
+                  onClick={() => pin.media.length > 0 && setLightbox({ post: pin, mediaIndex: 0 })}
+                  className="text-left bg-white/90 rounded-xl border border-zinc-200/80 overflow-hidden hover:border-sage transition-colors cursor-pointer flex items-center gap-3 p-2.5"
+                >
+                  {cover && (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={cover}
+                      alt=""
+                      className="w-14 h-14 rounded-lg object-cover shrink-0 bg-zinc-100"
+                    />
+                  )}
+                  <div className="min-w-0">
+                    <p className="font-karla text-xs font-semibold text-black truncate">
+                      {pin.postedByName}
+                    </p>
+                    <p className="font-karla text-xs text-zinc-600 line-clamp-2 mt-0.5">
+                      {pin.caption || `${pin.media.length} photo${pin.media.length === 1 ? '' : 's'}`}
+                    </p>
+                  </div>
+                </button>
+              )
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Empty state */}
+      {posts.length === 0 ? (
+        <div className="text-center py-16 bg-white/70 rounded-2xl border border-zinc-200/70">
+          <p className="font-sans text-xl text-black mb-1">No photos yet</p>
+          <p className="font-karla text-sm text-zinc-500">
+            Be the first to share a moment from the weekend!
+          </p>
+        </div>
+      ) : viewMode === 'grid' ? (
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+          {allGridMedia.map(({ post, media, mediaIndex }) => (
+            <button
+              key={media.id}
+              type="button"
+              onClick={() => setLightbox({ post, mediaIndex })}
+              className="aspect-square rounded-xl overflow-hidden bg-zinc-100 relative group cursor-pointer"
+            >
+              {media.thumbUrl ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={media.thumbUrl}
+                  alt={post.caption || 'Wedding photo'}
+                  loading="lazy"
+                  className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
+                />
+              ) : (
+                <div className="w-full h-full flex items-center justify-center text-xs font-karla text-zinc-400">
+                  Processing...
+                </div>
+              )}
+              {media.tags.length > 0 && (
+                <span className="absolute bottom-1.5 left-1.5 px-2 py-0.5 rounded-full bg-black/60 text-white text-[11px] font-karla">
+                  {media.tags.length} tagged
+                </span>
+              )}
+            </button>
+          ))}
+        </div>
+      ) : (
+        <div className="space-y-6">
+          {posts.map((post) => (
+            <article
+              key={post.id}
+              className="bg-white/95 rounded-2xl border border-zinc-200/80 shadow-sm overflow-hidden"
+            >
+              {/* Post header */}
+              <div className="flex items-center justify-between px-5 py-4">
+                <div className="flex items-center gap-3 min-w-0">
+                  {post.postedByProfileUrl ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={post.postedByProfileUrl}
+                      alt={post.postedByName}
+                      className="w-9 h-9 rounded-full object-cover bg-zinc-100 shrink-0"
+                    />
+                  ) : (
+                    <div className="w-9 h-9 rounded-full bg-sage/15 text-sage font-sans text-sm flex items-center justify-center shrink-0">
+                      {post.postedByName.slice(0, 1).toUpperCase()}
+                    </div>
+                  )}
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="font-karla font-semibold text-sm text-black">
+                        {post.isProfessional && post.photographerCredit
+                          ? post.photographerCredit
+                          : post.postedByName}
+                      </span>
+                      {post.isProfessional && (
+                        <span className="text-[11px] font-karla uppercase tracking-wider px-2 py-0.5 rounded-full bg-sage/15 text-sage">
+                          Pro
+                        </span>
+                      )}
+                      {post.event && (
+                        <span className="text-[11px] font-karla px-2 py-0.5 rounded-full bg-zinc-100 text-zinc-600">
+                          {eventLabel(post.event)}
+                        </span>
+                      )}
+                    </div>
+                    <p className="font-karla text-xs text-zinc-400">
+                      {formatDate(post.media[0]?.takenAt ?? post.createdAt)}
+                    </p>
+                  </div>
+                </div>
+
+                {post.canEdit && (
+                  <button
+                    type="button"
+                    onClick={() => handleDeletePost(post.id)}
+                    className="text-xs font-karla text-zinc-400 hover:text-red-600 transition-colors cursor-pointer"
+                  >
+                    Delete
+                  </button>
+                )}
+              </div>
+
+              {/* Media grid */}
+              {post.media.length > 0 && (
+                <div
+                  className={
+                    post.media.length === 1
+                      ? 'grid grid-cols-1'
+                      : post.media.length === 2
+                        ? 'grid grid-cols-2 gap-0.5'
+                        : 'grid grid-cols-2 sm:grid-cols-3 gap-0.5'
+                  }
+                >
+                  {post.media.slice(0, 6).map((m, idx) => {
+                    const remaining = post.media.length - 6
+                    const showMoreOverlay = idx === 5 && remaining > 0
+                    const src = post.media.length === 1 ? m.displayUrl ?? m.thumbUrl : m.thumbUrl ?? m.displayUrl
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => setLightbox({ post, mediaIndex: idx })}
+                        className={`relative overflow-hidden bg-zinc-100 cursor-pointer ${
+                          post.media.length === 1 ? 'max-h-[34rem] flex items-center justify-center' : 'aspect-square'
+                        }`}
+                      >
+                        {src ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img
+                            src={src}
+                            alt={post.caption || 'Wedding photo'}
+                            loading="lazy"
+                            className={
+                              post.media.length === 1
+                                ? 'w-full max-h-[34rem] object-contain bg-zinc-50'
+                                : 'w-full h-full object-cover'
+                            }
+                          />
+                        ) : (
+                          <div className="w-full h-48 flex items-center justify-center text-xs font-karla text-zinc-400">
+                            Processing...
+                          </div>
+                        )}
+                        {showMoreOverlay && (
+                          <div className="absolute inset-0 bg-black/55 flex items-center justify-center text-white font-sans text-2xl">
+                            +{remaining}
+                          </div>
+                        )}
+                      </button>
+                    )
+                  })}
+                </div>
+              )}
+
+              {/* Caption, tags, actions, comments */}
+              <div className="px-5 py-4 space-y-3">
+                {post.caption && (
+                  <p className="font-karla text-sm text-zinc-800 whitespace-pre-wrap leading-relaxed">
+                    {post.caption}
+                  </p>
+                )}
+
+                {/* Tagged people pills */}
+                {(() => {
+                  const uniqueNames = Array.from(
+                    new Set(post.media.flatMap((m) => m.tags.map((t) => t.guestName)))
+                  )
+                  if (uniqueNames.length === 0) return null
+                  return (
+                    <div className="flex flex-wrap gap-1.5">
+                      {uniqueNames.map((name) => (
+                        <span
+                          key={name}
+                          className="text-xs font-karla px-2.5 py-0.5 rounded-full bg-sage/10 text-zinc-700"
+                        >
+                          {name}
+                        </span>
+                      ))}
+                    </div>
+                  )
+                })()}
+
+                {/* Like bar */}
+                <div className="flex items-center gap-4 pt-1 border-t border-zinc-100">
+                  <button
+                    type="button"
+                    onClick={() => handleToggleLike(post.id)}
+                    className={`inline-flex items-center gap-1.5 text-sm font-karla transition-colors cursor-pointer ${
+                      post.likedByMe ? 'text-rose-600 font-medium' : 'text-zinc-500 hover:text-black'
+                    }`}
+                  >
+                    <span>{post.likedByMe ? '♥' : '♡'}</span>
+                    <span>
+                      {post.likeCount} {post.likeCount === 1 ? 'like' : 'likes'}
+                    </span>
+                  </button>
+                  <span className="text-xs font-karla text-zinc-400">
+                    {post.comments.length} {post.comments.length === 1 ? 'comment' : 'comments'}
+                  </span>
+                </div>
+
+                {/* Comments */}
+                {post.comments.length > 0 && (
+                  <div className="space-y-1.5 pt-1">
+                    {post.comments.map((c) => (
+                      <div key={c.id} className="flex items-start justify-between gap-2 text-sm font-karla">
+                        <p className="text-zinc-700">
+                          <strong className="text-black mr-1.5">{c.guestName}</strong>
+                          {c.body}
+                        </p>
+                        {c.canDelete && (
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteComment(post.id, c.id)}
+                            className="text-xs text-zinc-400 hover:text-red-600 shrink-0 cursor-pointer"
+                            aria-label="Delete comment"
+                          >
+                            ✕
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <form
+                  onSubmit={(e) => handleAddComment(post.id, e)}
+                  className="flex items-center gap-2 pt-1"
+                >
+                  <input
+                    type="text"
+                    value={commentDrafts[post.id] ?? ''}
+                    onChange={(e) =>
+                      setCommentDrafts((prev) => ({ ...prev, [post.id]: e.target.value }))
+                    }
+                    placeholder="Add a comment..."
+                    className="flex-1 px-3 py-1.5 rounded-lg border border-zinc-200 focus:border-sage focus:outline-none font-karla text-sm text-black"
+                  />
+                  <button
+                    type="submit"
+                    disabled={!(commentDrafts[post.id] ?? '').trim() || submittingComment[post.id]}
+                    className="px-3.5 py-1.5 rounded-lg bg-zinc-900 text-white text-xs font-karla font-medium hover:bg-black disabled:opacity-40 cursor-pointer"
+                  >
+                    Post
+                  </button>
+                </form>
+              </div>
+            </article>
+          ))}
+        </div>
+      )}
+
+      {/* Load more */}
+      {nextCursor && (
+        <div className="text-center pt-2">
+          <button
+            type="button"
+            onClick={handleLoadMore}
+            disabled={loadingMore}
+            className="px-6 py-2.5 rounded-full bg-white border border-zinc-200 hover:border-sage font-karla text-sm text-zinc-700 cursor-pointer disabled:opacity-50"
+          >
+            {loadingMore ? 'Loading...' : 'Load more photos'}
+          </button>
+        </div>
+      )}
+
+      {/* Lightbox modal */}
+      {lightbox && (
+        <div
+          className="fixed inset-0 z-[120] bg-black/90 flex flex-col items-center justify-center p-4"
+          onClick={() => setLightbox(null)}
+        >
+          <div
+            className="relative max-w-5xl w-full flex flex-col items-center gap-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="w-full flex items-center justify-between text-white font-karla text-sm">
+              <span>
+                {lightbox.post.postedByName} · {lightbox.mediaIndex + 1} / {lightbox.post.media.length}
+              </span>
+              <div className="flex items-center gap-4">
+                {lightbox.post.media[lightbox.mediaIndex]?.fullUrl && (
+                  <a
+                    href={lightbox.post.media[lightbox.mediaIndex].fullUrl ?? '#'}
+                    download
+                    className="text-xs px-3 py-1.5 rounded-full bg-white/15 hover:bg-white/25 transition-colors"
+                  >
+                    Download full res
+                  </a>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setLightbox(null)}
+                  className="text-lg px-2 cursor-pointer"
+                  aria-label="Close"
+                >
+                  ✕
+                </button>
+              </div>
+            </div>
+
+            {lightbox.post.media[lightbox.mediaIndex]?.displayUrl && (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={lightbox.post.media[lightbox.mediaIndex].displayUrl ?? ''}
+                alt={lightbox.post.caption || 'Wedding photo'}
+                className="max-h-[78vh] w-auto max-w-full rounded-lg object-contain"
+              />
+            )}
+
+            {lightbox.post.media.length > 1 && (
+              <div className="flex items-center gap-4">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setLightbox((prev) =>
+                      prev
+                        ? {
+                            ...prev,
+                            mediaIndex:
+                              (prev.mediaIndex - 1 + prev.post.media.length) %
+                              prev.post.media.length,
+                          }
+                        : null
+                    )
+                  }
+                  className="px-4 py-1.5 rounded-full bg-white/15 text-white text-sm font-karla hover:bg-white/25 cursor-pointer"
+                >
+                  ← Prev
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setLightbox((prev) =>
+                      prev
+                        ? { ...prev, mediaIndex: (prev.mediaIndex + 1) % prev.post.media.length }
+                        : null
+                    )
+                  }
+                  className="px-4 py-1.5 rounded-full bg-white/15 text-white text-sm font-karla hover:bg-white/25 cursor-pointer"
+                >
+                  Next →
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}

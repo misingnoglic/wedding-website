@@ -26,6 +26,17 @@ model Family {
   seatingLinksAsA          SeatingLink[]      @relation("LinkAFamily")
   seatingLinksAsB          SeatingLink[]      @relation("LinkBFamily")
   sessions                 Session[]
+  notifyPushEnabled        Boolean            @default(true)
+  notifySmsEnabled         Boolean            @default(false)
+  notifyTags               Boolean            @default(true)
+  notifyComments           Boolean            @default(true)
+  notifyAnnouncements      Boolean            @default(true)
+  notifyAdminAlerts        Boolean            @default(true)
+  notifyGuestIds           String[]           @default([])
+  notifyPromptCount        Int                @default(0)
+  notifyPromptLastAt       DateTime?
+  defaultOriginalQuality   Boolean            @default(false)
+  notificationQueue        NotificationQueue[]
   createdAt                DateTime           @default(now())
   updatedAt                DateTime           @updatedAt
 }
@@ -80,8 +91,17 @@ model Guest {
   itineraryGroups  ItineraryGroupMember[]
   itineraryEntries ItineraryEntryGuest[]
 
-  smsMessages SmsMessage[]
-  sessions    Session[]
+  smsMessages    SmsMessage[]
+  sessions       Session[]
+  profileMediaId String?       @unique
+  profileMedia   Media?        @relation("GuestProfileMedia", fields: [profileMediaId], references: [id], onDelete: SetNull)
+  posts          Post[]
+  faceGroups     FaceGroup[]
+  tags           Tag[]
+  tagsCreated    Tag[]         @relation("TagCreator")
+  faceDeclines   FaceDecline[]
+  likes          Like[]
+  comments       Comment[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -175,10 +195,11 @@ model AuditEvent {
 }
 
 model PushSubscription {
-  id       String @id @default(cuid())
-  endpoint String @unique
-  p256dh   String
-  auth     String
+  id          String  @id @default(cuid())
+  endpoint    String  @unique
+  p256dh      String
+  auth        String
+  deviceLabel String?
 
   familyId String
   family   Family @relation(fields: [familyId], references: [id], onDelete: Cascade)
@@ -526,4 +547,192 @@ model FlightReport {
 
   @@id([flightId, guestId])
   @@index([guestId])
+}
+
+// ---------------------------------------------------------------------------
+// Photo Feed
+// ---------------------------------------------------------------------------
+
+model Post {
+  id                 String    @id @default(cuid())
+  postedByGuestId    String
+  postedBy           Guest     @relation(fields: [postedByGuestId], references: [id], onDelete: Cascade)
+  caption            String?
+  event              String? // WELCOME | REHEARSAL | WEDDING | OTHER
+  isProfessional     Boolean   @default(false)
+  photographerCredit String?
+  pinnedAt           DateTime?
+  hiddenAt           DateTime?
+  media              Media[]
+  likes              Like[]
+  comments           Comment[]
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  @@index([createdAt])
+  @@index([pinnedAt])
+  @@index([postedByGuestId])
+  @@index([event])
+}
+
+model Media {
+  id               String    @id @default(cuid())
+  postId           String?
+  post             Post?     @relation(fields: [postId], references: [id], onDelete: Cascade)
+  kind             String    @default("photo") // photo | video | profile | seed
+  r2OriginalKey    String?
+  r2FullKey        String?
+  r2DisplayKey     String?
+  r2ThumbKey       String?
+  contentHash      String?
+  originalFilename String?
+  mimeType         String?
+  fileSizeBytes    Int?
+  takenAt          DateTime?
+  width            Int?
+  height           Int?
+  durationSec      Float?
+  wasShrunk        Boolean   @default(false)
+  muxUploadId      String?   @unique
+  muxAssetId       String?   @unique
+  muxPlaybackId    String?
+  muxStatus        String? // waiting | preparing | ready | errored
+  faceStatus       String    @default("waiting") // waiting | processing | done | failed | skipped
+  faceAttempts     Int       @default(0)
+  faceLastError    String?
+  sortOrder        Int       @default(0)
+  faces            Face[]
+  tags             Tag[]
+  profileOfGuest   Guest?    @relation("GuestProfileMedia")
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  @@index([postId, sortOrder])
+  @@index([kind, createdAt])
+  @@index([faceStatus, updatedAt])
+  @@index([contentHash])
+}
+
+model Face {
+  id            String                       @id @default(cuid())
+  mediaId       String
+  media         Media                        @relation(fields: [mediaId], references: [id], onDelete: Cascade)
+  boxX          Float
+  boxY          Float
+  boxW          Float
+  boxH          Float
+  landmarks     Json?
+  detScore      Float
+  qualityScore  Float
+  qualityReason String?
+  modelName     String
+  embedding     Unsupported("vector(512)")?
+  groupId       String?
+  group         FaceGroup?                   @relation(fields: [groupId], references: [id], onDelete: SetNull)
+  state         String                       @default("grouped") // grouped | unsure | dismissed
+  isLocked      Boolean                      @default(false)
+  tags          Tag[]
+  declines      FaceDecline[]
+  createdAt     DateTime                     @default(now())
+
+  @@index([mediaId])
+  @@index([groupId])
+  @@index([state])
+  @@index([modelName])
+}
+
+model FaceGroup {
+  id             String   @id @default(cuid())
+  guestId        String?
+  guest          Guest?   @relation(fields: [guestId], references: [id], onDelete: SetNull)
+  kind           String   @default("person") // person | not_a_guest | not_a_face
+  faceCount      Int      @default(0)
+  confirmedCount Int      @default(0)
+  faces          Face[]
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@index([guestId])
+  @@index([kind, faceCount])
+}
+
+model Tag {
+  id               String   @id @default(cuid())
+  mediaId          String
+  media            Media    @relation(fields: [mediaId], references: [id], onDelete: Cascade)
+  guestId          String
+  guest            Guest    @relation(fields: [guestId], references: [id], onDelete: Cascade)
+  faceId           String?
+  face             Face?    @relation(fields: [faceId], references: [id], onDelete: SetNull)
+  source           String   @default("manual") // auto | confirmed | manual
+  createdByGuestId String?
+  createdBy        Guest?   @relation("TagCreator", fields: [createdByGuestId], references: [id], onDelete: SetNull)
+  createdAt        DateTime @default(now())
+
+  @@unique([mediaId, guestId])
+  @@index([guestId, createdAt])
+  @@index([faceId])
+}
+
+model FaceDecline {
+  faceId    String
+  face      Face     @relation(fields: [faceId], references: [id], onDelete: Cascade)
+  guestId   String
+  guest     Guest    @relation(fields: [guestId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@id([faceId, guestId])
+  @@index([guestId])
+}
+
+model Like {
+  postId    String
+  post      Post     @relation(fields: [postId], references: [id], onDelete: Cascade)
+  guestId   String
+  guest     Guest    @relation(fields: [guestId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@id([postId, guestId])
+}
+
+model Comment {
+  id        String    @id @default(cuid())
+  postId    String
+  post      Post      @relation(fields: [postId], references: [id], onDelete: Cascade)
+  guestId   String
+  guest     Guest     @relation(fields: [guestId], references: [id], onDelete: Cascade)
+  body      String
+  hiddenAt  DateTime?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  @@index([postId, createdAt])
+}
+
+model FaceSettings {
+  id                      String   @id @default("default")
+  groupingCutoff          Float    @default(0.62)
+  autoTagCutoff           Float    @default(0.52)
+  askBandTop              Float    @default(0.58)
+  confirmationsNeeded     Int      @default(3)
+  maxPeopleAskedPerUpload Int      @default(5)
+  updatedAt               DateTime @updatedAt
+}
+
+model NotificationQueue {
+  id         String    @id @default(cuid())
+  familyId   String
+  family     Family    @relation(fields: [familyId], references: [id], onDelete: Cascade)
+  kind       String // tagged | comment | announcement
+  postId     String?
+  mediaId    String?
+  guestName  String?
+  message    String?
+  sentPushAt DateTime?
+  sentSmsAt  DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@index([familyId, createdAt])
+  @@index([sentPushAt])
+  @@index([sentSmsAt])
 }
