@@ -73,7 +73,7 @@ export default function FlightPanel({ flight, readOnly }: { flight: FlightEventI
                     Add your times
                 </button>
             )}
-            {editing && <TimesForm flight={flight} pending={pending} onSave={save} onCancel={() => setEditing(false)} />}
+            {editing && status !== 'ADMIN' && <TimesForm flight={flight} pending={pending} onSave={save} onCancel={() => setEditing(false)} />}
             {error && <p className="text-red-600 text-xs">{error}</p>}
             {status !== 'ADMIN' && (
                 <p className="text-xs text-zinc-400 border-l-2 border-zinc-200 pl-2">

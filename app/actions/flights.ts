@@ -109,6 +109,10 @@ export async function reportFlightTimes(flightId: string, input: ReportTimesInpu
   const column = flight?.direction === 'ARRIVAL' ? 'arrivalFlightId' : 'departureFlightId'
   const guests = family.guests.filter((g) => g[column] === flightId)
   if (!flight || !guests.length) return { error: 'That flight is no longer on your RSVP.' }
+  if (flight.adminDepartTime || flight.adminArriveTime) {
+    revalidatePath('/itinerary')
+    return { error: "The hosts have already confirmed this flight's times." }
+  }
 
   const { departTime, arriveTime } = input
   if (!isValidTime(departTime) || !isValidTime(arriveTime)) return { error: 'Enter both times.' }
