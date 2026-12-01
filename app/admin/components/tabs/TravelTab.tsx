@@ -2,6 +2,7 @@
 
 import { useMemo, type ReactNode } from 'react'
 import type { FlightBoard, FlightOnBoard } from '@/lib/flightData'
+import { CABO_TZ, utcToLocal } from '@/lib/flightLookup'
 import { attentionReasons, caboTime, conflictingReports, timeGroups, type Attention } from '@/lib/flights'
 import { formatDate, formatTime, formatTimeRange } from '@/lib/itinerary'
 import { AuditEventItem, FlatGuest } from '../../types'
@@ -150,7 +151,7 @@ export default function TravelTab({ guests, flights, airlineChanges, onOpenEditG
               <h4 className="text-sm font-semibold font-sans text-black">Recent airline changes</h4>
               {recentChanges.map((e) => (
                 <p key={e.id} className="text-xs font-karla text-zinc-700">
-                  <span className="text-zinc-400">{shortDate(new Date(e.createdAt).toISOString().slice(0, 10))}:</span> {e.description}
+                  <span className="text-zinc-400">{shortDate(utcToLocal(new Date(e.createdAt).toISOString(), CABO_TZ).date)}:</span> {e.description}
                 </p>
               ))}
             </div>
