@@ -2,7 +2,7 @@
 
 import { useMemo, type ReactNode } from 'react'
 import type { FlightBoard, FlightOnBoard } from '@/lib/flightData'
-import { CABO_TZ, utcToLocal } from '@/lib/flightLookup'
+import { CABO_TZ, utcToLocal } from '@/lib/cabo'
 import { attentionReasons, caboTime, conflictingReports, timeGroups, type Attention } from '@/lib/flights'
 import { formatDate, formatTime, formatTimeRange } from '@/lib/itinerary'
 import { FlatGuest } from '../../types'

@@ -100,7 +100,7 @@ what the backup in step 3 is for.
 
 Flights are looked up when guests enter them, and refreshed only on demand. In
 the admin Travel tab, "Refresh from airline data" re-checks one flight and
-records a "Flight Updated" audit event if the airline's times or status
+records an "Airline Change" audit event if the airline's times or status
 changed. To re-check every flight with guests on it:
 
 ```bash

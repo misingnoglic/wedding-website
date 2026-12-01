@@ -3,7 +3,7 @@
 import { useState, useTransition, type ReactNode } from 'react'
 import { clearFlightAdminTimes, refreshFlightFromAirline, saveFlightAdminTimes, type AdminTimesInput } from '@/app/actions/flights'
 import type { FlightOnBoard } from '@/lib/flightData'
-import { CABO_AIRPORT } from '@/lib/flightLookup'
+import { CABO_AIRPORT } from '@/lib/cabo'
 import { caboTime, sourceLabel } from '@/lib/flights'
 import { formatTime } from '@/lib/itinerary'
 import { FlatGuest } from '../../types'

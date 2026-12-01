@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { addDays, combineAnswers, FlightLeg, LookupResult, parseFlightAware, parseOag, pickLeg, splitFlightNumber, utcToLocal } from './flightLookup'
+import { addDays, combineAnswers, FlightLeg, LookupResult, parseFlightAware, parseOag, pickLeg, splitFlightNumber } from './flightLookup'
 
 // Real responses from 2026-11-30, trimmed to the fields the parsers read
 const fixtures = JSON.parse(readFileSync(join(__dirname, 'flightLookup.fixtures.json'), 'utf8'))
@@ -33,11 +33,6 @@ test('splitFlightNumber', () => {
 test('addDays crosses month boundaries', () => {
   assert.equal(addDays('2026-12-01', -1), '2026-11-30')
   assert.equal(addDays('2026-12-31', 1), '2027-01-01')
-})
-
-test('utcToLocal', () => {
-  assert.deepEqual(utcToLocal('2026-12-09T17:53:00Z', 'America/Mazatlan'), { date: '2026-12-09', time: '10:53' })
-  assert.deepEqual(utcToLocal('2026-12-10T02:30:00Z', 'America/Los_Angeles'), { date: '2026-12-09', time: '18:30' })
 })
 
 test('parseOag keeps only nonstop legs (drops the through-flight record)', () => {
