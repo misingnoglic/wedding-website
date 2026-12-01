@@ -491,10 +491,10 @@ def process_media(media_id: str) -> dict:
 
                         for declined_gid in declined_guest_ids:
                             cur.execute(
-                                """INSERT INTO "FaceDecline" (id, "faceId", "guestId", "createdAt")
-                                   VALUES (%s, %s, %s, now())
+                                """INSERT INTO "FaceDecline" ("faceId", "guestId", "createdAt")
+                                   VALUES (%s, %s, now())
                                    ON CONFLICT ("faceId", "guestId") DO NOTHING""",
-                                (_new_id("fd"), face_id, declined_gid),
+                                (face_id, declined_gid),
                             )
 
                         if assigned_gid:
