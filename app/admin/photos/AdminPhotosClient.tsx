@@ -526,14 +526,35 @@ function NumberField({
   step: number
   onChange: (value: number) => void
 }) {
+  const [draft, setDraft] = useState<string>(String(value))
+  const [focused, setFocused] = useState(false)
+
   return (
     <label className="block space-y-1">
       <span className="text-xs font-karla text-zinc-600">{label}</span>
       <input
         type="number"
         step={step}
-        value={value}
-        onChange={(e) => onChange(Number(e.target.value))}
+        value={focused ? draft : String(value)}
+        onFocus={() => {
+          setDraft(String(value))
+          setFocused(true)
+        }}
+        onBlur={() => {
+          setFocused(false)
+          const parsed = Number(draft)
+          if (draft.trim() !== '' && Number.isFinite(parsed) && parsed > 0) {
+            onChange(step >= 1 ? Math.round(parsed) : parsed)
+          }
+        }}
+        onChange={(e) => {
+          const raw = e.target.value
+          setDraft(raw)
+          const parsed = Number(raw)
+          if (raw.trim() !== '' && Number.isFinite(parsed) && parsed > 0) {
+            onChange(step >= 1 ? Math.round(parsed) : parsed)
+          }
+        }}
         className="w-full px-3 py-2 rounded-lg border border-zinc-200 font-karla text-sm text-black"
       />
     </label>

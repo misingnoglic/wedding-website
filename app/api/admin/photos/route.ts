@@ -155,9 +155,10 @@ export async function POST(req: Request) {
         return NextResponse.json({ error: 'Missing groupId or guestId' }, { status: 400 })
       }
 
-      // If this guest already has a group, merge into it; otherwise name this group
+      // If this guest already has a group, merge into their primary group; otherwise name this group
       const existingGuestGroup = await db.faceGroup.findFirst({
         where: { guestId, kind: 'person', NOT: { id: groupId } },
+        orderBy: { confirmedCount: 'desc' },
       })
 
       const targetGroupId = existingGuestGroup ? existingGuestGroup.id : groupId
@@ -270,14 +271,38 @@ export async function POST(req: Request) {
     }
 
     case 'update_settings': {
-      const groupingCutoff = Number(body?.groupingCutoff ?? 0.54)
-      const autoTagCutoff = Number(body?.autoTagCutoff ?? 0.52)
-      const askBandTop = Number(body?.askBandTop ?? 0.58)
-      const confirmationsNeeded = Math.max(1, Math.min(10, Number(body?.confirmationsNeeded ?? 3)))
-      const maxPeopleAskedPerUpload = Math.max(
-        1,
-        Math.min(15, Number(body?.maxPeopleAskedPerUpload ?? 5))
-      )
+      const parseFloatInRange = (val: unknown, fallback: number, min: number, max: number) => {
+        const n = val === undefined || val === null || val === '' ? fallback : Number(val)
+        if (!Number.isFinite(n) || n < min || n > max) return null
+        return n
+      }
+      const parseIntInRange = (val: unknown, fallback: number, min: number, max: number) => {
+        const n = val === undefined || val === null || val === '' ? fallback : Number(val)
+        if (!Number.isFinite(n) || !Number.isInteger(n) || n < min || n > max) return null
+        return n
+      }
+
+      const groupingCutoff = parseFloatInRange(body?.groupingCutoff, 0.54, 0.2, 0.9)
+      const autoTagCutoff = parseFloatInRange(body?.autoTagCutoff, 0.52, 0.2, 0.9)
+      const askBandTop = parseFloatInRange(body?.askBandTop, 0.58, 0.2, 0.95)
+      const confirmationsNeeded = parseIntInRange(body?.confirmationsNeeded, 3, 1, 10)
+      const maxPeopleAskedPerUpload = parseIntInRange(body?.maxPeopleAskedPerUpload, 5, 1, 15)
+
+      if (
+        groupingCutoff === null ||
+        autoTagCutoff === null ||
+        askBandTop === null ||
+        confirmationsNeeded === null ||
+        maxPeopleAskedPerUpload === null
+      ) {
+        return NextResponse.json(
+          {
+            error:
+              'Invalid settings: cutoffs must be between 0.20 and 0.90, and counts must be whole numbers.',
+          },
+          { status: 400 }
+        )
+      }
       const updated = await db.faceSettings.upsert({
         where: { id: 'default' },
         update: {

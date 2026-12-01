@@ -806,6 +806,7 @@ export default function FeedClient({
 
             {lightbox.post.media[lightbox.mediaIndex] && (
               <PhotoTagOverlay
+                key={lightbox.post.media[lightbox.mediaIndex].id}
                 media={lightbox.post.media[lightbox.mediaIndex]}
                 guestDirectory={guestDirectory}
                 onTagAdded={handleTagAdded}
