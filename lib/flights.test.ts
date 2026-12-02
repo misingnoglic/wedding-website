@@ -11,6 +11,7 @@ import {
   flightLinksStale,
   missingFlights,
   flightTargets,
+  hasNoFlights,
   FlightRecord,
   originUtcOffset,
   ReportRecord,
@@ -289,11 +290,12 @@ test('airlineChanges', () => {
   )
 })
 
-test('missingFlights: anyone without an arrival or a departure number', () => {
+test('missingFlights: anyone without an arrival or a departure number; hasNoFlights: without either', () => {
   const guest = (name: string, arrivalFlightNumber: string | null, departureFlightNumber: string | null) => ({ name, arrivalFlightNumber, departureFlightNumber })
   const family = [guest('Amy', 'DL 595', 'DL 1848'), guest('Ben', 'DL 595', null), guest('Cleo', null, null), guest('Dan', ' ', 'AS 1343')]
   assert.deepEqual(missingFlights(family).map((g) => g.name), ['Ben', 'Cleo', 'Dan'])
   assert.deepEqual(missingFlights([family[0]]), [])
+  assert.deepEqual(missingFlights(family).filter(hasNoFlights).map((g) => g.name), ['Cleo'])
 })
 
 test('addFlightsPrompt names who is missing unless it is everyone', () => {

@@ -8,7 +8,7 @@ import { linkGuestFlights, loadFamilyFlights, lookUpFlightsAfterResponse, refres
 import { rsvpFlight, type RsvpFlight } from '@/lib/flightEvents'
 import { CABO_AIRPORT } from '@/lib/cabo'
 import { addDays } from '@/lib/flightLookup'
-import { departDateOf, flightFields, flightLabel, hasBothFlights, resolveFlightTimes, sameFlightTimes } from '@/lib/flights'
+import { departDateOf, flightFields, flightLabel, hasBothFlights, hasNoFlights, resolveFlightTimes, sameFlightTimes } from '@/lib/flights'
 import { isValidDate, isValidTime } from '@/lib/itinerary'
 
 type Result = { error?: string; message?: string }
@@ -163,6 +163,7 @@ export async function copyGuestFlights(sourceGuestId: string, targetGuestId: str
   const source = family.guests.find((g) => g.id === sourceGuestId)
   const target = family.guests.find((g) => g.id === targetGuestId)
   if (!source || !target || source === target) return { error: 'That guest is no longer on your RSVP.' }
+  if (!hasNoFlights(target)) return { error: `${target.name} already has a flight. Change it on your RSVP.` }
   if (!hasBothFlights(source)) return { error: `${source.name} hasn't added both flights yet.` }
   const flights = flightFields(source)
 

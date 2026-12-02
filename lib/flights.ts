@@ -301,6 +301,10 @@ export function airlineChanges(before: AirlineFields, after: AirlineFields): str
 export const missingFlights = <G extends Pick<GuestFlightFields, 'arrivalFlightNumber' | 'departureFlightNumber'>>(guests: G[]) =>
   guests.filter((g) => !g.arrivalFlightNumber?.trim() || !g.departureFlightNumber?.trim())
 
+/** Whether a guest has entered neither flight number, so copying someone's flights loses nothing */
+export const hasNoFlights = (g: Pick<GuestFlightFields, 'arrivalFlightNumber' | 'departureFlightNumber'>) =>
+  !g.arrivalFlightNumber?.trim() && !g.departureFlightNumber?.trim()
+
 /** The itinerary's ask for missing flights: for everyone on it, or for some of them by first name */
 export const addFlightsPrompt = (firstNames: string[], everyone: boolean) =>
   everyone
