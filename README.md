@@ -116,6 +116,19 @@ npx prisma migrate diff \
 A down script can't bring back data that a dropped column or table held. That's
 what the backup in step 3 is for.
 
+## Refreshing flights
+
+Flights are looked up when guests enter them, and refreshed only on demand. In
+the admin Travel tab, "Refresh from airline data" re-checks one flight and
+records an "Airline Change" audit event if the airline's times or status
+changed. To re-check every flight with guests on it:
+
+```bash
+npx tsx --env-file=.env scripts/backfill-flights.ts --apply --lookup --all
+```
+
+The script prints what it found but doesn't record audit events.
+
 ## Learn More
 
 To learn more about Next.js, take a look at the following resources:

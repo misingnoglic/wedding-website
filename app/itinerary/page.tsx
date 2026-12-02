@@ -1,6 +1,9 @@
 import Link from 'next/link'
-import { getOptionalAuthenticatedFamily } from '@/lib/auth'
+import { getOptionalSession } from '@/lib/auth'
 import { db } from '@/lib/db'
+import { loadFamilyFlights } from '@/lib/flightData'
+import { flightEvents } from '@/lib/flightEvents'
+import { addFlightsPrompt, copyFlightsPrompt, flightCopySources, hasNoFlights, missingFlights } from '@/lib/flights'
 import {
     buildAdminItinerary,
     buildItinerary,
@@ -14,6 +17,8 @@ import {
 } from '@/lib/itinerary'
 import { loadItinerary } from '@/lib/itineraryData'
 import LoginForm from '../rsvp/LoginForm'
+import AppLinks from './AppLinks'
+import CopyFlights from './CopyFlights'
 import ItineraryTimeline from './ItineraryTimeline'
 import ViewAsPicker from './ViewAsPicker'
 
@@ -23,7 +28,8 @@ export default async function Itinerary({ searchParams }: { searchParams: Promis
     const { as, now } = await searchParams
     // ?now=2026-12-12T15:50 (Cabo time) previews the live marker
     const nowOverride = parseCaboNow(now)
-    const family = await getOptionalAuthenticatedFamily()
+    const session = await getOptionalSession()
+    const family = session?.family ?? null
     const { entries, groups, groupMembers } = await loadItinerary()
 
     const isAdmin = family?.isAdmin ?? false
@@ -74,6 +80,13 @@ export default async function Itinerary({ searchParams }: { searchParams: Promis
               .map((f) => ({ id: f.id, name: f.name }))
         : []
 
+    const people = viewer ? itineraryPeople(entries, viewer, groupMembers) : []
+    const firstName = (name: string) => name.split(' ')[0] || name
+    // The family's own people on the schedule without flights (not in the admin's "view as")
+    const missing = family && !isAdmin ? missingFlights(family.guests.filter((g) => people.some((p) => p.id === g.id))) : []
+    // Family members whose flights the people with none can copy
+    const copyTargets = missing.filter(hasNoFlights)
+    const copySources = family && copyTargets.length ? flightCopySources(family.guests) : []
     let content
     if (isAdmin && !previewing) {
         const guestNames = new Map(
@@ -81,15 +94,18 @@ export default async function Itinerary({ searchParams }: { searchParams: Promis
         )
         const groupNames = new Map(groups.map((g) => [g.id, g.name]))
         content = <ItineraryTimeline events={buildAdminItinerary(entries, groupNames, guestNames)} people={[]} nowOverride={nowOverride} />
-    } else if (viewer && itineraryPeople(entries, viewer, groupMembers).length) {
+    } else if (viewer && people.length) {
+        const familyFlights = await loadFamilyFlights(people.map((g) => g.id))
+        const flights = flightEvents(familyFlights, viewer.guests.map((g) => g.id))
         content = (
             <ItineraryTimeline
-                events={buildItinerary(entries, viewer, groupMembers)}
-                people={itineraryPeople(entries, viewer, groupMembers).map((g) => ({
+                events={buildItinerary(entries, viewer, groupMembers, flights)}
+                people={people.map((g) => ({
                     id: g.id,
-                    name: g.name.split(' ')[0] || g.name,
+                    name: firstName(g.name),
                 }))}
                 nowOverride={nowOverride}
+                readOnly={previewing}
             />
         )
     } else {
@@ -127,7 +143,26 @@ export default async function Itinerary({ searchParams }: { searchParams: Promis
                 </div>
             )}
 
+            {missing.length > 0 && (
+                <div className={`w-full max-w-2xl mb-10 p-4 rounded-sm border border-zinc-200 bg-zinc-50 text-left font-karla text-sm text-zinc-600 flex flex-col gap-3 justify-between ${copySources.length ? 'items-start' : 'sm:flex-row sm:items-center'}`}>
+                    <span>{addFlightsPrompt(missing.map((g) => firstName(g.name)), missing.length === people.length)}</span>
+                    {copySources.length > 0 && copyTargets.map((g) => {
+                        const { question, buttons } = copyFlightsPrompt(firstName(g.name), copySources.map((s) => firstName(s.name)))
+                        return <CopyFlights key={g.id} guestId={g.id} question={question} sources={copySources.map((s, i) => ({ id: s.id, label: buttons[i] }))} />
+                    })}
+                    <Link
+                        href={`/rsvp#travel-${missing[0].id}`}
+                        className="self-start sm:self-auto shrink-0 px-3 py-1.5 rounded-sm bg-black text-white text-xs font-sans uppercase tracking-wider hover:bg-sage transition-colors"
+                    >
+                        Add flights
+                    </Link>
+                </div>
+            )}
+
             {content}
+
+            {/* Guests only: an admin acting as a family would move their device's subscription to it */}
+            {family && !isAdmin && !session?.impersonatedByFamilyId && <AppLinks />}
         </div>
     )
 }

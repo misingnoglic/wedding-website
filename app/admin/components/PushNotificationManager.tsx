@@ -35,6 +35,7 @@ export default function PushNotificationManager() {
 
   return (
     <button
+      type="button"
       onClick={subscription ? handleUnsubscribe : handleSubscribe}
       disabled={isSubscribing}
       className={`w-full inline-flex items-center justify-center px-3 py-2.5 text-[10px] sm:text-xs font-sans tracking-wider uppercase rounded-xl transition-colors border ${

@@ -55,6 +55,8 @@ export default function ActivityLogTab({ auditEvents }: ActivityLogTabProps) {
           'GUEST_DELETED',
           'ADMIN_IMPERSONATION',
           'ITINERARY_UPDATED',
+          'FLIGHT_UPDATED',
+          'FLIGHT_CHANGED',
         ].includes(ev.eventType)
       }
       if (activityFilter === 'auth') {
@@ -157,6 +159,20 @@ export default function ActivityLogTab({ auditEvents }: ActivityLogTabProps) {
       return (
         <span className="px-2.5 py-1 rounded-full text-[11px] font-medium bg-emerald-100 text-emerald-800 border border-emerald-200">
           💬 SMS Received
+        </span>
+      )
+    }
+    if (eventType === 'FLIGHT_UPDATED') {
+      return (
+        <span className="px-2.5 py-1 rounded-full text-[11px] font-medium bg-sky-100 text-sky-800 border border-sky-200">
+          ✈ Flight Updated
+        </span>
+      )
+    }
+    if (eventType === 'FLIGHT_CHANGED') {
+      return (
+        <span className="px-2.5 py-1 rounded-full text-[11px] font-medium bg-sky-100 text-sky-800 border border-sky-200">
+          ✈ Airline Change
         </span>
       )
     }

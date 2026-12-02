@@ -738,3 +738,29 @@ model NotificationQueue {
   @@index([sentPushAt])
   @@index([sentSmsAt])
 }
+
+// ---------------------------------------------------------------------------
+// Cabo Recommendations
+// ---------------------------------------------------------------------------
+
+model Recommendation {
+  id            String   @id @default(cuid())
+  name          String
+  category      String   // dining | tacos | drinks | beach | coffee | explore | essentials
+  area          String   // csl | sjd
+  neighborhood  String   @default("")
+  note          String?
+  tags          String[] @default([])
+  lat           Float
+  lng           Float
+  googleMapsUrl String   @unique
+  isFeatured    Boolean  @default(false)
+  isPublished   Boolean  @default(true)
+  sortOrder     Int      @default(0)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@index([isPublished, sortOrder])
+  @@index([category])
+  @@index([area])
+}

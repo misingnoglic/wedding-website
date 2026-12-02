@@ -1,5 +1,6 @@
 // Itinerary visibility, Persian Time and formatting. Pure functions so the page, the admin views
 // and the tests share one set of rules.
+import type { FlightEventInfo } from './flightEvents'
 
 // Special "View as" values on the itinerary page, besides family ids
 export const PREVIEW_LOGGED_OUT = 'logged-out'
@@ -78,6 +79,7 @@ export interface VisibleItem {
 export interface VisibleEvent extends VisibleItem {
   date: string
   children: VisibleItem[]
+  flight?: FlightEventInfo
 }
 
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/
@@ -181,16 +183,24 @@ function toItem(entry: EntryData, guestIds: string[] | null, persianTime: boolea
 }
 
 /**
- * The itinerary as one family (or a logged-out visitor, viewer null) sees it. An event with
- * steps is hidden when none of its steps are visible, unless the event itself is public.
- * Items name the people they're for unless they're for everyone on the family's schedule.
+ * The itinerary as one family (or a logged-out visitor, viewer null) sees it, with its flight events
+ * (lib/flightEvents.ts) slotted in by Cabo time. An event with steps is hidden when none of its steps
+ * are visible, unless the event itself is public. Items name the people they're for unless they're
+ * for everyone on the family's schedule.
  */
-export function buildItinerary(entries: EntryData[], viewer: Viewer | null, groupMembers: GroupMembers): VisibleEvent[] {
+export function buildItinerary(
+  entries: EntryData[],
+  viewer: Viewer | null,
+  groupMembers: GroupMembers,
+  flights: VisibleEvent[] = [],
+): VisibleEvent[] {
   const events = buildForEveryGuest(entries, viewer, groupMembers)
   const everyone = scheduledGuestIds(events)
   // Only name people when it's not everyone on the schedule
   const label = (ids: string[] | null) => (!ids || ids.length === everyone.length ? null : ids)
-  return events.map((e) => ({
+  // By the time shown; at the same time entries keep their order and flights go after them
+  const at = (e: VisibleEvent) => `${e.date} ${e.startTime}`
+  return [...events, ...flights].sort((a, b) => at(a).localeCompare(at(b))).map((e) => ({
     ...e,
     guestIds: label(e.guestIds),
     children: e.children.map((c) => ({ ...c, guestIds: label(c.guestIds) })),
