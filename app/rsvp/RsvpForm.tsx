@@ -1,9 +1,10 @@
 'use client'
 
-import { useTransition, useRef, useState, useEffect } from 'react'
+import { useTransition, useRef, useState, useSyncExternalStore } from 'react'
 import { updateRsvp, logoutFamily } from '@/app/actions/rsvp'
 import { recordSqlInjectionEasterEgg } from '@/app/actions/easterEgg'
 import PushNotificationManager from '@/app/admin/components/PushNotificationManager'
+import type { RsvpFlight } from '@/lib/flightEvents'
 import { formatPhoneNumber } from '@/lib/phone'
 import {
   DIETARY_OPTIONS,
@@ -14,7 +15,10 @@ import {
   normalizeHotelName,
   splitDietary,
   TITLE_OPTIONS,
+  typedFlightNumbers,
+  type FlightNumberField,
 } from '@/lib/guestFields'
+import FlightStatus, { useFlightLookups } from './FlightStatus'
 
 type Guest = {
   id: string
@@ -80,28 +84,26 @@ const travelSignature = (t: TravelFields) => JSON.stringify([
   t.hotelName.trim(),
 ])
 
+const noSubscribe = () => () => {}
+
 const joinNames = (names: string[]) =>
   names.length <= 1 ? names.join('') : `${names.slice(0, -1).join(', ')} & ${names[names.length - 1]}`
 
-export default function RsvpForm({ family }: { family: Family }) {
+export default function RsvpForm({ family, flights: savedFlights }: { family: Family; flights: RsvpFlight[] }) {
   const [isPending, startTransition] = useTransition()
+  const { flights, waiting } = useFlightLookups(savedFlights)
+  const flightOf = (guestId: string, direction: string) =>
+    flights.find((f) => f.direction === direction && f.guestIds.includes(guestId))
   const [state, setState] = useState<{ error?: string, success?: boolean, message?: string } | null>(null)
   const formRef = useRef<HTMLFormElement>(null)
   const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
-  const [showMixupMessage, setShowMixupMessage] = useState(false)
-
-  useEffect(() => {
-    if (typeof window !== 'undefined') {
-      const dismissed = localStorage.getItem('mixupMessageDismissed')
-      if (!dismissed) {
-        setShowMixupMessage(true)
-      }
-    }
-  }, [])
+  const mixupDismissed = useSyncExternalStore(noSubscribe, () => !!localStorage.getItem('mixupMessageDismissed'), () => true)
+  const [mixupDismissedNow, setMixupDismissedNow] = useState(false)
+  const showMixupMessage = !mixupDismissed && !mixupDismissedNow
 
   const dismissMixupMessage = () => {
-    setShowMixupMessage(false)
+    setMixupDismissedNow(true)
     localStorage.setItem('mixupMessageDismissed', 'true')
   }
 
@@ -157,18 +159,59 @@ export default function RsvpForm({ family }: { family: Family }) {
     return initialState
   })
 
-  const handleAutoSave = () => {
+  const handleAutoSave = (delay = 1500) => {
     if (timeoutRef.current) clearTimeout(timeoutRef.current)
     timeoutRef.current = setTimeout(() => {
       if (formRef.current) {
         formRef.current.requestSubmit()
       }
-    }, 1500)
+    }, delay)
   }
+
+  // A flight number as it's typed. It's saved when the guest leaves the field, so half-typed numbers
+  // never reach the airline lookups
+  const [flightDrafts, setFlightDrafts] = useState<Record<string, string | undefined>>({})
+  const flightNumberInput = (guestId: string, field: FlightNumberField, placeholder: string) => {
+    const key = `${field}_${guestId}`
+    return (
+      <>
+        <input type="hidden" name={key} value={guestState[guestId][field]} />
+        <input
+          type="text"
+          value={flightDrafts[key] ?? guestState[guestId][field]}
+          onChange={(e) => {
+            e.stopPropagation()
+            setFlightDrafts(prev => ({ ...prev, [key]: e.target.value }))
+          }}
+          onBlur={(e) => {
+            const value = normalizeFlightNumber(e.target.value) ?? ''
+            setFlightDrafts(prev => ({ ...prev, [key]: undefined }))
+            if (value === guestState[guestId][field]) return
+            setTravelField(guestId, field, value)
+            handleAutoSave(0)
+          }}
+          placeholder={placeholder}
+          className="w-full px-3 py-2 border border-zinc-200 rounded-md focus:border-sage font-karla outline-none"
+        />
+      </>
+    )
+  }
+
+  const clearFlightDrafts = (guestIds: string[]) =>
+    setFlightDrafts(prev => ({ ...prev, ...Object.fromEntries(guestIds.flatMap(id => [[`arrivalFlightNumber_${id}`, undefined], [`departureFlightNumber_${id}`, undefined]])) }))
 
   const handleSubmit = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault()
+    if (timeoutRef.current) clearTimeout(timeoutRef.current)
     const formData = new FormData(e.currentTarget)
+    // Saving (Enter or the button, not an autosave) takes the numbers being typed along
+    if ((e.nativeEvent as SubmitEvent).submitter) {
+      typedFlightNumbers(flightDrafts, family.guests.map(g => g.id)).forEach(({ guestId, field, value }) => {
+        formData.set(`${field}_${guestId}`, value)
+        setTravelField(guestId, field, value)
+      })
+      setFlightDrafts({})
+    }
     for (const [key, value] of formData.entries()) {
       if (typeof value === 'string' && checkSqlInjection(value)) {
         recordSqlInjectionEasterEgg(value, key).catch(() => { })
@@ -179,7 +222,7 @@ export default function RsvpForm({ family }: { family: Family }) {
 
     startTransition(async () => {
       const result = await updateRsvp(null, formData)
-      setState(result as any)
+      setState(result)
     })
   }
 
@@ -214,6 +257,7 @@ export default function RsvpForm({ family }: { family: Family }) {
       })
     }
 
+    clearFlightDrafts([guestId])
     handleAutoSave()
   }
 
@@ -254,6 +298,7 @@ export default function RsvpForm({ family }: { family: Family }) {
       return next
     })
 
+    clearFlightDrafts([sourceGuestId, ...targetGuestIds])
     handleAutoSave()
   }
 
@@ -316,7 +361,7 @@ export default function RsvpForm({ family }: { family: Family }) {
         </div>
       )}
 
-      <form ref={formRef} onSubmit={handleSubmit} onChange={handleAutoSave} className="space-y-12">
+      <form ref={formRef} onSubmit={handleSubmit} onChange={() => handleAutoSave()} className="space-y-12">
         {family.guests.map((guest) => {
           const copySources = hasTravelDetails(guestState[guest.id])
             ? []
@@ -642,7 +687,7 @@ export default function RsvpForm({ family }: { family: Family }) {
                     </div>
 
                     {/* Travel Info */}
-                    <div className="col-span-1 md:col-span-2 pt-4 border-t border-zinc-100 animate-in fade-in slide-in-from-top-2 duration-300">
+                    <div id={`travel-${guest.id}`} className="col-span-1 md:col-span-2 scroll-mt-24 pt-4 border-t border-zinc-100 animate-in fade-in slide-in-from-top-2 duration-300">
                       <div className="flex flex-col mb-4">
                         <div className="flex justify-between items-center mb-4">
                           <h4 className="text-sm font-sans uppercase tracking-wider text-zinc-500">Travel & Accommodation Info</h4>
@@ -714,26 +759,15 @@ export default function RsvpForm({ family }: { family: Family }) {
                         )}
                       </div>
                       <div className={guestState[guest.id].hasBookedTravel === true ? "grid grid-cols-1 md:grid-cols-2 gap-x-4 gap-y-6 animate-in fade-in slide-in-from-top-2 mt-4" : "hidden"}>
-                        <div className="col-span-1 md:col-span-2 p-3 bg-sage/5 border border-sage/20 rounded-md text-sm text-zinc-600 font-karla">
-                          If you&apos;ve only booked your flights or only your hotel, enter that and leave the rest blank. You can always come back and add the rest later.
-                        </div>
+                        <p className="col-span-1 md:col-span-2 text-sm text-zinc-600 font-karla">
+                          Send us your flights so we know when everyone&apos;s getting in. They&apos;ll show up on your itinerary, and if you&apos;d like, we can help you share a ride with others landing around the same time.
+                        </p>
                         <div>
                           <label className="block text-sm font-medium text-zinc-700 mb-1">Arrival Flight Number</label>
-                          <input
-                            type="text"
-                            name={`arrivalFlightNumber_${guest.id}`}
-                            value={guestState[guest.id].arrivalFlightNumber}
-                            onChange={(e) => setTravelField(guest.id, 'arrivalFlightNumber', e.target.value)}
-                            placeholder="e.g. AA 1234"
-                            onBlur={(e) => {
-                              setTravelField(guest.id, 'arrivalFlightNumber', normalizeFlightNumber(e.target.value) ?? '')
-                              handleAutoSave()
-                            }}
-                            className="w-full px-3 py-2 border border-zinc-200 rounded-md focus:border-sage font-karla outline-none"
-                          />
+                          {flightNumberInput(guest.id, 'arrivalFlightNumber', 'e.g. AA 1234')}
                         </div>
                         <div>
-                          <label className="block text-sm font-medium text-zinc-700 mb-1">Arrival Date</label>
+                          <label className="block text-sm font-medium text-zinc-700 mb-1">Date you land in Cabo</label>
                           <div className="flex items-center">
                             <button type="button" onClick={() => adjustDate(guest.id, 'arrivalDate', -1)} className="px-3 py-2 bg-zinc-50 border border-zinc-200 rounded-l-md hover:bg-zinc-100 transition-colors font-mono font-bold text-zinc-600">-</button>
                             <input
@@ -746,23 +780,21 @@ export default function RsvpForm({ family }: { family: Family }) {
                             <button type="button" onClick={() => adjustDate(guest.id, 'arrivalDate', 1)} className="px-3 py-2 bg-zinc-50 border border-zinc-200 rounded-r-md hover:bg-zinc-100 transition-colors font-mono font-bold text-zinc-600">+</button>
                           </div>
                         </div>
-                        <div>
-                          <label className="block text-sm font-medium text-zinc-700 mb-1">Departure Flight Number</label>
-                          <input
-                            type="text"
-                            name={`departureFlightNumber_${guest.id}`}
-                            value={guestState[guest.id].departureFlightNumber}
-                            onChange={(e) => setTravelField(guest.id, 'departureFlightNumber', e.target.value)}
-                            placeholder="e.g. DL 567"
-                            onBlur={(e) => {
-                              setTravelField(guest.id, 'departureFlightNumber', normalizeFlightNumber(e.target.value) ?? '')
-                              handleAutoSave()
-                            }}
-                            className="w-full px-3 py-2 border border-zinc-200 rounded-md focus:border-sage font-karla outline-none"
+                        <div className="col-span-1 md:col-span-2 -mt-3 empty:hidden">
+                          <FlightStatus
+                            number={guestState[guest.id].arrivalFlightNumber}
+                            date={guestState[guest.id].arrivalDate}
+                            flight={flightOf(guest.id, 'ARRIVAL')}
+                            waiting={waiting}
+                            saving={isPending}
                           />
                         </div>
                         <div>
-                          <label className="block text-sm font-medium text-zinc-700 mb-1">Departure Date</label>
+                          <label className="block text-sm font-medium text-zinc-700 mb-1">Departure Flight Number</label>
+                          {flightNumberInput(guest.id, 'departureFlightNumber', 'e.g. DL 567')}
+                        </div>
+                        <div>
+                          <label className="block text-sm font-medium text-zinc-700 mb-1">Date you leave Cabo</label>
                           <div className="flex items-center">
                             <button type="button" onClick={() => adjustDate(guest.id, 'departureDate', -1)} className="px-3 py-2 bg-zinc-50 border border-zinc-200 rounded-l-md hover:bg-zinc-100 transition-colors font-mono font-bold text-zinc-600">-</button>
                             <input
@@ -774,6 +806,15 @@ export default function RsvpForm({ family }: { family: Family }) {
                             />
                             <button type="button" onClick={() => adjustDate(guest.id, 'departureDate', 1)} className="px-3 py-2 bg-zinc-50 border border-zinc-200 rounded-r-md hover:bg-zinc-100 transition-colors font-mono font-bold text-zinc-600">+</button>
                           </div>
+                        </div>
+                        <div className="col-span-1 md:col-span-2 -mt-3 empty:hidden">
+                          <FlightStatus
+                            number={guestState[guest.id].departureFlightNumber}
+                            date={guestState[guest.id].departureDate}
+                            flight={flightOf(guest.id, 'DEPARTURE')}
+                            waiting={waiting}
+                            saving={isPending}
+                          />
                         </div>
                         <div className="col-span-1 md:col-span-2">
                           <label className="block text-sm font-medium text-zinc-700 mb-1">Hotel Name</label>
