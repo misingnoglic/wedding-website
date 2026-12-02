@@ -24,6 +24,11 @@ class ProcessRequest(BaseModel):
     mediaId: str
 
 
+class PrecomputeRequest(BaseModel):
+    mediaId: str
+    r2Key: str
+
+
 @app.get("/health")
 def health():
     t = time.perf_counter()
@@ -49,6 +54,17 @@ def process_endpoint(
     import pipeline
 
     return pipeline.process_media(body.mediaId)
+
+
+@app.post("/precompute")
+def precompute_endpoint(
+    body: PrecomputeRequest,
+    x_face_secret: str | None = Header(default=None),
+):
+    _check_secret(x_face_secret)
+    import pipeline
+
+    return pipeline.precompute_media(body.mediaId, body.r2Key)
 
 
 @app.post("/regroup")

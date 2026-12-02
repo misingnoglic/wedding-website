@@ -44,8 +44,10 @@ export default function WhosInThisPanel({
     if (mediaIds.length === 0) return
     let cancelled = false
     let timer: ReturnType<typeof setTimeout> | null = null
+    let attempts = 0
 
     async function poll() {
+      attempts++
       const res = await fetch(
         `/api/feed/upload-summary?mediaIds=${encodeURIComponent(mediaIds.join(','))}`
       )
@@ -53,7 +55,7 @@ export default function WhosInThisPanel({
         const data = (await res.json()) as UploadSummaryResponse
         setSummary(data)
         if (!data.done) {
-          timer = setTimeout(poll, 2500)
+          timer = setTimeout(poll, attempts <= 8 ? 900 : 2500)
         }
       }
     }

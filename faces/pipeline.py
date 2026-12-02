@@ -10,10 +10,12 @@ from __future__ import annotations
 
 import datetime as dt
 import io
+import json
 import os
 import secrets
 import threading
 import time
+import urllib.request
 from pathlib import Path
 
 import boto3
@@ -282,6 +284,167 @@ def _decide_auto_tag_pgvector(
     return None
 
 
+PRECOMPUTE_TTL_SECONDS = 7200  # 2 hours
+
+
+def _redis_cmd(command: list) -> dict | None:
+    url = os.environ.get("UPSTASH_REDIS_REST_URL")
+    token = os.environ.get("UPSTASH_REDIS_REST_TOKEN")
+    if not url or not token:
+        return None
+    req = urllib.request.Request(
+        url.rstrip("/"),
+        data=json.dumps(command).encode("utf-8"),
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Content-Type": "application/json",
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except Exception:
+        return None
+
+
+def _redis_set_precompute(media_id: str, payload: dict) -> None:
+    _redis_cmd(
+        [
+            "SET",
+            f"face_precompute:{media_id}",
+            json.dumps(payload, separators=(",", ":")),
+            "EX",
+            str(PRECOMPUTE_TTL_SECONDS),
+        ]
+    )
+
+
+def _redis_get_precompute(media_id: str) -> dict | None:
+    res = _redis_cmd(["GET", f"face_precompute:{media_id}"])
+    raw = res.get("result") if isinstance(res, dict) else None
+    if not isinstance(raw, str):
+        return None
+    try:
+        return json.loads(raw)
+    except Exception:
+        return None
+
+
+def _redis_del_precompute(media_id: str) -> None:
+    _redis_cmd(["DEL", f"face_precompute:{media_id}"])
+
+
+def _extract_photo_assets_and_faces(
+    s3,
+    bucket: str,
+    orig_key: str,
+    media_id: str,
+    kind: str,
+    parse_exif: bool = True,
+) -> tuple[int, int, dt.datetime | None, str, str, str, list]:
+    """Stateless heavy step: download R2 original, generate JPEG variants, detect & embed faces."""
+    raw = s3.get_object(Bucket=bucket, Key=orig_key)["Body"].read()
+    exif_taken = _parse_exif_taken_at(raw) if parse_exif else None
+    pil = ImageOps.exif_transpose(Image.open(io.BytesIO(raw))).convert("RGB")
+    w, h = pil.size
+
+    full_key = f"media/{media_id}/full.jpg"
+    display_key = f"media/{media_id}/display.jpg"
+    thumb_key = f"media/{media_id}/thumb.jpg"
+
+    if kind != "seed":
+        s3.put_object(Bucket=bucket, Key=full_key, Body=_jpeg_bytes(pil, None, 92), ContentType="image/jpeg")
+        s3.put_object(Bucket=bucket, Key=display_key, Body=_jpeg_bytes(pil, 2048, 85), ContentType="image/jpeg")
+        s3.put_object(Bucket=bucket, Key=thumb_key, Body=_jpeg_bytes(pil, 480, 80), ContentType="image/jpeg")
+    else:
+        s3.put_object(Bucket=bucket, Key=thumb_key, Body=_jpeg_bytes(pil, 480, 80), ContentType="image/jpeg")
+
+    # Detect faces (one photo at a time per instance for OpenCV 4.x thread safety)
+    full_bgr = cv2.cvtColor(np.asarray(pil), cv2.COLOR_RGB2BGR)
+    scale = min(1.0, DETECT_MAX_SIDE / max(h, w))
+    small = (
+        cv2.resize(full_bgr, (round(w * scale), round(h * scale)), interpolation=cv2.INTER_AREA)
+        if scale < 1.0
+        else full_bgr
+    )
+    with DETECT_LOCK:
+        detector.setInputSize((small.shape[1], small.shape[0]))
+        _, dets = detector.detect(small)
+    dets = [] if dets is None else dets
+
+    extracted = []
+    for f in dets:
+        box = f[:4] / scale
+        lm = (f[4:14].reshape(5, 2) / scale).astype(np.float32)
+        M, _ = cv2.estimateAffinePartial2D(lm, ARCFACE_DST, method=cv2.LMEDS)
+        if M is None:
+            continue
+        crop = cv2.warpAffine(full_bgr, M, (112, 112), borderValue=0)
+        gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
+        bright = float(gray.mean())
+        sharp = float(cv2.Laplacian(gray, cv2.CV_64F).var())
+        det_score = float(f[14])
+
+        emb, emb_norm = _embed_tta_with_norm(crop)
+        state, quality, reason = assess_face_quality(
+            box,
+            lm,
+            det_score,
+            bright,
+            sharp,
+            emb_norm=emb_norm,
+            frame_area=float(w * h),
+        )
+
+        norm_box = (
+            max(0.0, float(box[0]) / w),
+            max(0.0, float(box[1]) / h),
+            min(1.0, float(box[2]) / w),
+            min(1.0, float(box[3]) / h),
+        )
+        norm_lm = [[float(p[0]) / w, float(p[1]) / h] for p in lm]
+        extracted.append((norm_box, norm_lm, det_score, quality, reason, state, emb))
+
+    return w, h, exif_taken, full_key, display_key, thumb_key, extracted
+
+
+def precompute_media(media_id: str, r2_key: str) -> dict:
+    """Pre-compute JPEG variants and face embeddings during draft upload without touching Postgres."""
+    t_start = time.perf_counter()
+    s3 = _s3()
+    bucket = _bucket()
+
+    w, h, exif_taken, full_key, display_key, thumb_key, extracted = _extract_photo_assets_and_faces(
+        s3, bucket, r2_key, media_id, kind="photo", parse_exif=True
+    )
+
+    payload = {
+        "r2_key": r2_key,
+        "w": w,
+        "h": h,
+        "exif_taken": exif_taken.isoformat() if exif_taken else None,
+        "full_key": full_key,
+        "display_key": display_key,
+        "thumb_key": thumb_key,
+        "faces": [
+            {
+                "box": list(norm_box),
+                "lm": norm_lm,
+                "det_score": det_score,
+                "quality": quality,
+                "reason": reason,
+                "state": state,
+                "emb": [round(float(x), 5) for x in emb] if emb is not None else None,
+            }
+            for norm_box, norm_lm, det_score, quality, reason, state, emb in extracted
+        ],
+    }
+    _redis_set_precompute(media_id, payload)
+    elapsed_ms = round((time.perf_counter() - t_start) * 1000)
+    return {"precomputed": True, "faces": len(extracted), "ms": elapsed_ms}
+
+
 def process_media(media_id: str) -> dict:
     t_start = time.perf_counter()
     s3 = _s3()
@@ -307,69 +470,44 @@ def process_media(media_id: str) -> dict:
         return {"skipped": True, "reason": "no_r2_key"}
 
     try:
-        # 2. Download from R2, orient upright, generate full/display/thumb JPEGs (GPS stripped)
-        raw = s3.get_object(Bucket=bucket, Key=orig_key)["Body"].read()
-        exif_taken = _parse_exif_taken_at(raw) if existing_taken_at is None else None
-        pil = ImageOps.exif_transpose(Image.open(io.BytesIO(raw))).convert("RGB")
-        w, h = pil.size
-
-        full_key = f"media/{media_id}/full.jpg"
-        display_key = f"media/{media_id}/display.jpg"
-        thumb_key = f"media/{media_id}/thumb.jpg"
-
-        if kind != "seed":
-            s3.put_object(Bucket=bucket, Key=full_key, Body=_jpeg_bytes(pil, None, 92), ContentType="image/jpeg")
-            s3.put_object(Bucket=bucket, Key=display_key, Body=_jpeg_bytes(pil, 2048, 85), ContentType="image/jpeg")
-            s3.put_object(Bucket=bucket, Key=thumb_key, Body=_jpeg_bytes(pil, 480, 80), ContentType="image/jpeg")
+        # 2-4. Reuse stateless Redis precompute cache when available (zero DB pollution for abandoned drafts)
+        cached = _redis_get_precompute(media_id) if kind == "photo" else None
+        cache_hit = bool(cached and cached.get("r2_key") == orig_key)
+        if cache_hit and cached:
+            w = int(cached["w"])
+            h = int(cached["h"])
+            exif_taken_raw = cached.get("exif_taken")
+            exif_taken = (
+                dt.datetime.fromisoformat(exif_taken_raw)
+                if exif_taken_raw and existing_taken_at is None
+                else None
+            )
+            full_key = str(cached["full_key"])
+            display_key = str(cached["display_key"])
+            thumb_key = str(cached["thumb_key"])
+            extracted = [
+                (
+                    tuple(f["box"]),
+                    f["lm"],
+                    float(f["det_score"]),
+                    float(f["quality"]),
+                    f["reason"],
+                    str(f["state"]),
+                    np.asarray(f["emb"], dtype=np.float32) if f["emb"] is not None else None,
+                )
+                for f in cached.get("faces", [])
+            ]
         else:
-            s3.put_object(Bucket=bucket, Key=thumb_key, Body=_jpeg_bytes(pil, 480, 80), ContentType="image/jpeg")
-
-        # 3. Detect faces (one photo at a time per instance for OpenCV 4.x thread safety)
-        full_bgr = cv2.cvtColor(np.asarray(pil), cv2.COLOR_RGB2BGR)
-        scale = min(1.0, DETECT_MAX_SIDE / max(h, w))
-        small = (
-            cv2.resize(full_bgr, (round(w * scale), round(h * scale)), interpolation=cv2.INTER_AREA)
-            if scale < 1.0
-            else full_bgr
-        )
-        with DETECT_LOCK:
-            detector.setInputSize((small.shape[1], small.shape[0]))
-            _, dets = detector.detect(small)
-        dets = [] if dets is None else dets
-
-        # 4. Align, score quality, and embed with Flip-TTA (runs outside the DB lock!)
-        extracted = []
-        for f in dets:
-            box = f[:4] / scale
-            lm = (f[4:14].reshape(5, 2) / scale).astype(np.float32)
-            M, _ = cv2.estimateAffinePartial2D(lm, ARCFACE_DST, method=cv2.LMEDS)
-            if M is None:
-                continue
-            crop = cv2.warpAffine(full_bgr, M, (112, 112), borderValue=0)
-            gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
-            bright = float(gray.mean())
-            sharp = float(cv2.Laplacian(gray, cv2.CV_64F).var())
-            det_score = float(f[14])
-
-            emb, emb_norm = _embed_tta_with_norm(crop)
-            state, quality, reason = assess_face_quality(
-                box,
-                lm,
-                det_score,
-                bright,
-                sharp,
-                emb_norm=emb_norm,
-                frame_area=float(w * h),
+            w, h, exif_taken, full_key, display_key, thumb_key, extracted = (
+                _extract_photo_assets_and_faces(
+                    s3,
+                    bucket,
+                    orig_key,
+                    media_id,
+                    kind=kind,
+                    parse_exif=(existing_taken_at is None),
+                )
             )
-
-            norm_box = (
-                max(0.0, float(box[0]) / w),
-                max(0.0, float(box[1]) / h),
-                min(1.0, float(box[2]) / w),
-                min(1.0, float(box[3]) / h),
-            )
-            norm_lm = [[float(p[0]) / w, float(p[1]) / h] for p in lm]
-            extracted.append((norm_box, norm_lm, det_score, quality, reason, state, emb))
 
         # 5. Group & auto-tag via O(top-10) pgvector centroid lookups under pg_advisory_xact_lock
         auto_tagged = 0
@@ -554,8 +692,16 @@ def process_media(media_id: str) -> dict:
                 )
             conn.commit()
 
+        if cache_hit:
+            _redis_del_precompute(media_id)
+
         elapsed_ms = round((time.perf_counter() - t_start) * 1000)
-        return {"faces": len(extracted), "autoTagged": auto_tagged, "ms": elapsed_ms}
+        return {
+            "faces": len(extracted),
+            "autoTagged": auto_tagged,
+            "cacheHit": cache_hit,
+            "ms": elapsed_ms,
+        }
 
     except Exception as exc:
         final = attempts >= 3
