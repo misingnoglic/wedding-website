@@ -460,39 +460,27 @@ export default function FeedClient({
       </div>
 
       {/* Upload composer */}
-      <form
-        onSubmit={handleSubmitUpload}
-        className="bg-white/90 backdrop-blur-md rounded-2xl p-5 md:p-6 border border-zinc-200/80 shadow-sm space-y-4"
-      >
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div>
-            <h2 className="font-sans text-lg text-black">Share photos &amp; videos</h2>
-            <p className="font-karla text-xs text-zinc-500 mt-0.5">
-              Pick a whole batch at once — unlimited video length, caption and tags optional.
-            </p>
-          </div>
-          <div>
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept="image/*,video/*"
-              multiple
-              onChange={handleFileChange}
-              className="hidden"
-            />
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              disabled={isUploading}
-              className="w-full sm:w-auto px-5 py-2.5 bg-black text-white rounded-lg font-karla text-sm font-medium hover:bg-zinc-800 transition-colors cursor-pointer disabled:opacity-50"
-            >
-              + Pick photos &amp; videos
-            </button>
-          </div>
-        </div>
+      <form onSubmit={handleSubmitUpload}>
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept="image/*,video/*"
+          multiple
+          onChange={handleFileChange}
+          className="hidden"
+        />
 
-        {selectedFiles.length > 0 && (
-          <div className="space-y-4 pt-2 border-t border-zinc-100">
+        {selectedFiles.length === 0 ? (
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            disabled={isUploading}
+            className="w-full py-3.5 px-5 bg-black text-white rounded-xl font-karla text-sm font-medium hover:bg-zinc-800 transition-colors cursor-pointer disabled:opacity-50 shadow-sm"
+          >
+            + Share photos &amp; videos
+          </button>
+        ) : (
+          <div className="bg-white/90 backdrop-blur-md rounded-2xl p-5 md:p-6 border border-zinc-200/80 shadow-sm space-y-4">
             <div className="flex items-center justify-between text-sm font-karla">
               <span className="text-black font-medium">
                 {(() => {
@@ -511,17 +499,27 @@ export default function FeedClient({
                   return `${selectedFiles.length} ${noun} selected`
                 })()}
               </span>
-              <button
-                type="button"
-                onClick={() => {
-                  setSelectedFiles([])
-                  setShowEventPicker(false)
-                  setSelectedEvent('AUTO')
-                }}
-                className="text-xs text-zinc-500 hover:text-black cursor-pointer"
-              >
-                Clear
-              </button>
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  disabled={isUploading}
+                  className="text-xs text-sage font-medium hover:underline cursor-pointer disabled:opacity-50"
+                >
+                  + Add more
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedFiles([])
+                    setShowEventPicker(false)
+                    setSelectedEvent('AUTO')
+                  }}
+                  className="text-xs text-zinc-500 hover:text-black cursor-pointer"
+                >
+                  Clear
+                </button>
+              </div>
             </div>
 
             <textarea
