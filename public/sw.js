@@ -1,6 +1,8 @@
-const CACHE_NAME = 'ac-wedding-offline-v1';
+const CACHE_NAME = 'ac-wedding-offline-v2';
+const IS_LOCALHOST =
+  self.location.hostname === 'localhost' || self.location.hostname === '127.0.0.1';
 const PRECACHE_URLS = ['/currency', '/ac-logo.png', '/icon-192x192.png'];
-const OFFLINE_CACHEABLE_ROUTES = new Set(['/', '/currency', '/travel', '/faq', '/itinerary']);
+const OFFLINE_CACHEABLE_ROUTES = new Set(['/', '/currency', '/travel', '/faq', '/itinerary', '/recommendations']);
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();
@@ -29,7 +31,7 @@ self.addEventListener('activate', (event) => {
             .map((key) => caches.delete(key))
         )
       )
-      .then(() => self.clients.claim())
+      .then(() => self.clients.claim().catch(() => {}))
   );
 });
 
@@ -80,7 +82,8 @@ self.addEventListener('fetch', (event) => {
   }
 
   // 2. Immutable static assets (Next.js bundles, fonts, icons): cache-first
-  if (isStaticAsset(url.pathname)) {
+  // Skip caching /_next/static on localhost because `next dev` reuses chunk filenames across edits.
+  if (isStaticAsset(url.pathname) && !(IS_LOCALHOST && url.pathname.startsWith('/_next/static/'))) {
     event.respondWith(
       caches.match(request).then((cached) => {
         if (cached) return cached;
