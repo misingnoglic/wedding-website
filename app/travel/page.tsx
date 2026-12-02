@@ -5,7 +5,7 @@ import Link from "next/link";
 import HoverColorImage from "../components/HoverColorImage";
 
 export default function Travel() {
-    const [activeTab, setActiveTab] = useState<'hotel' | 'getting-there'>('hotel');
+    const [activeTab, setActiveTab] = useState<'hotel' | 'getting-there' | 'cape-tips'>('hotel');
 
     return (
         <div className="w-full max-w-4xl px-4 py-8 md:py-12 animate-fade-in text-left mx-auto">
@@ -16,15 +16,21 @@ export default function Travel() {
                 <div className="inline-flex bg-zinc-100 rounded-full p-1 relative shadow-inner">
                     <button
                         onClick={() => setActiveTab('hotel')}
-                        className={`relative z-10 px-6 py-2.5 md:px-8 md:py-3 rounded-full font-karla text-sm uppercase tracking-wider font-semibold transition-all duration-300 ${activeTab === 'hotel' ? 'text-white bg-black shadow-md' : 'text-zinc-500 hover:text-black hover:bg-zinc-200/50'}`}
+                        className={`relative z-10 px-4 py-2.5 sm:px-6 md:px-8 md:py-3 rounded-full font-karla text-xs sm:text-sm uppercase tracking-wider font-semibold transition-all duration-300 cursor-pointer ${activeTab === 'hotel' ? 'text-white bg-black shadow-md' : 'text-zinc-500 hover:text-black hover:bg-zinc-200/50'}`}
                     >
                         The Hotel
                     </button>
                     <button
                         onClick={() => setActiveTab('getting-there')}
-                        className={`relative z-10 px-6 py-2.5 md:px-8 md:py-3 rounded-full font-karla text-sm uppercase tracking-wider font-semibold transition-all duration-300 ${activeTab === 'getting-there' ? 'text-white bg-black shadow-md' : 'text-zinc-500 hover:text-black hover:bg-zinc-200/50'}`}
+                        className={`relative z-10 px-4 py-2.5 sm:px-6 md:px-8 md:py-3 rounded-full font-karla text-xs sm:text-sm uppercase tracking-wider font-semibold transition-all duration-300 cursor-pointer ${activeTab === 'getting-there' ? 'text-white bg-black shadow-md' : 'text-zinc-500 hover:text-black hover:bg-zinc-200/50'}`}
                     >
                         Getting There
+                    </button>
+                    <button
+                        onClick={() => setActiveTab('cape-tips')}
+                        className={`relative z-10 px-4 py-2.5 sm:px-6 md:px-8 md:py-3 rounded-full font-karla text-xs sm:text-sm uppercase tracking-wider font-semibold transition-all duration-300 cursor-pointer ${activeTab === 'cape-tips' ? 'text-white bg-black shadow-md' : 'text-zinc-500 hover:text-black hover:bg-zinc-200/50'}`}
+                    >
+                        Hotel Tips
                     </button>
                 </div>
             </div>
@@ -169,6 +175,71 @@ export default function Travel() {
                                     For taxis and rideshare, make sure they take the toll road (in Spanish: "carretera de peaje"). Otherwise, it can take significantly longer to reach the hotel. They may ask for ~$3 USD to cover the toll; this is normal and not a scam.
                                 </p>
                             </div>
+                        </div>
+                    </section>
+                )}
+
+                {activeTab === 'cape-tips' && (
+                    <section className="animate-in fade-in slide-in-from-bottom-4 duration-500 fill-mode-both">
+                        <div className="mb-12">
+                            <h2 className="text-4xl font-sans tracking-tight mb-6 text-center">
+                                Tips for Staying at The Cape
+                            </h2>
+                            <div className="w-24 h-px bg-zinc-300 mx-auto"></div>
+                        </div>
+
+                        <p className="text-zinc-600 font-karla leading-relaxed text-lg mb-8 text-center max-w-2xl mx-auto">
+                            A few helpful things to know before you check in so you can make the most of your stay.
+                        </p>
+
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
+                            <div className="bg-zinc-50 p-6 rounded-sm border border-zinc-200/80 flex flex-col h-full">
+                                <h3 className="text-xl font-sans mb-3 flex-shrink-0">Tax &amp; Gratuity Included</h3>
+                                <p className="text-zinc-600 font-karla text-base leading-relaxed flex-grow">
+                                    Please note that menu prices at The Cape already include tax and tip. You are not obligated to tip extra unless you feel you received exceptional service.
+                                </p>
+                            </div>
+
+                            <div className="bg-zinc-50 p-6 rounded-sm border border-zinc-200/80 flex flex-col h-full">
+                                <h3 className="text-xl font-sans mb-3 flex-shrink-0">Dining at Manta</h3>
+                                <p className="text-zinc-600 font-karla text-base leading-relaxed flex-grow">
+                                    If you would like to eat at <strong>Manta</strong>, the Michelin Guide restaurant located inside the hotel, we recommend making reservations in advance. The hotel concierge is happy to help arrange a table.
+                                </p>
+                            </div>
+
+                            <div className="bg-zinc-50 p-6 rounded-sm border border-zinc-200/80 flex flex-col h-full">
+                                <h3 className="text-xl font-sans mb-3 flex-shrink-0">Filtered Water &amp; Ice</h3>
+                                <p className="text-zinc-600 font-karla text-base leading-relaxed flex-grow">
+                                    Filtered water and ice are available on every floor at the ice machines—we recommend using these rather than buying pricey bottled water at the hotel restaurants. You can also request ice delivered straight to your room.
+                                </p>
+                            </div>
+
+                            <div className="bg-sage/10 p-6 rounded-sm border border-sage/30 flex flex-col h-full">
+                                <h3 className="text-xl font-sans mb-3 text-sage flex-shrink-0">Complimentary Morning Yoga</h3>
+                                <p className="text-zinc-700 font-karla text-base leading-relaxed mb-6 flex-grow">
+                                    The hotel hosts complimentary yoga and meditation classes at <strong>7:00 AM on Friday and Saturday</strong>. Spots fill up, so we recommend reserving in advance.
+                                </p>
+                                <a
+                                    href="https://www.hyattexperiences.com/thompson-hotels/cslth?experienceId=morning-yoga-2334d59c"
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="w-full bg-black text-white py-3 px-4 rounded-sm text-center font-sans tracking-wide uppercase text-xs hover:bg-sage hover:text-white transition-colors duration-300 mt-auto shrink-0"
+                                >
+                                    Reserve Morning Yoga ↗
+                                </a>
+                            </div>
+                        </div>
+
+                        <div className="mt-10 pt-8 border-t border-zinc-200 text-center">
+                            <p className="text-zinc-600 font-karla text-base">
+                                Looking for restaurants, tacos, rooftops, or groceries around town?{" "}
+                                <Link
+                                    href="/recommendations"
+                                    className="underline font-semibold text-black hover:text-sage transition-colors"
+                                >
+                                    Explore our Cabo Recommendations map →
+                                </Link>
+                            </p>
                         </div>
                     </section>
                 )}
