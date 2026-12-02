@@ -78,8 +78,16 @@ export async function POST(req: Request) {
   } | null
 
   const rawMedia = Array.isArray(body?.media) ? body.media : []
-  if (rawMedia.length === 0) {
-    return NextResponse.json({ error: 'At least one photo is required.' }, { status: 400 })
+  const caption =
+    typeof body?.caption === 'string' && body.caption.trim()
+      ? body.caption.trim().slice(0, 2000)
+      : null
+
+  if (rawMedia.length === 0 && !caption) {
+    return NextResponse.json(
+      { error: 'Add a photo, video, or note to post.' },
+      { status: 400 }
+    )
   }
   if (rawMedia.length > 50) {
     return NextResponse.json({ error: 'Maximum 50 items per post.' }, { status: 400 })
@@ -128,58 +136,62 @@ export async function POST(req: Request) {
   }
 
   // Prevent ticket replay or claiming an already-attached R2 key
-  const alreadyClaimed = await db.media.findFirst({
-    where: {
-      OR: [
-        { id: { in: Array.from(seenIds) } },
-        { r2OriginalKey: { in: Array.from(seenKeys) } },
-      ],
-    },
-    select: { id: true },
-  })
-  if (alreadyClaimed) {
-    return NextResponse.json(
-      { error: 'One or more uploaded items were already posted.' },
-      { status: 409 }
-    )
+  if (rawMedia.length > 0) {
+    const alreadyClaimed = await db.media.findFirst({
+      where: {
+        OR: [
+          { id: { in: Array.from(seenIds) } },
+          { r2OriginalKey: { in: Array.from(seenKeys) } },
+        ],
+      },
+      select: { id: true },
+    })
+    if (alreadyClaimed) {
+      return NextResponse.json(
+        { error: 'One or more uploaded items were already posted.' },
+        { status: 409 }
+      )
+    }
   }
 
   const firstTakenAt = rawMedia.find((m) => m.takenAt)?.takenAt ?? null
-  const event = isWeddingEvent(body?.event) ? body.event : guessWeddingEvent(firstTakenAt)
-  const caption =
-    typeof body?.caption === 'string' && body.caption.trim()
-      ? body.caption.trim().slice(0, 2000)
-      : null
+  const event = isWeddingEvent(body?.event)
+    ? body.event
+    : guessWeddingEvent(firstTakenAt ?? new Date())
 
   const post = await db.post.create({
     data: {
       postedByGuestId: postingGuest.id,
       caption,
       event,
-      media: {
-        create: rawMedia.map((m, idx) => {
-          const ticket = verifiedTickets.get(m.mediaId)!
-          const kind = ticket.kind as 'photo' | 'video'
-          return {
-            id: ticket.mediaId,
-            kind,
-            r2OriginalKey: ticket.r2Key,
-            muxAssetId: kind === 'video' ? ticket.muxAssetId : null,
-            muxPlaybackId: kind === 'video' ? ticket.muxPlaybackId : null,
-            muxStatus: kind === 'video' ? 'preparing' : null,
-            originalFilename: m.originalFilename ?? null,
-            mimeType: m.mimeType ?? (kind === 'video' ? 'video/mp4' : 'image/jpeg'),
-            fileSizeBytes: typeof m.fileSizeBytes === 'number' ? m.fileSizeBytes : null,
-            contentHash: m.contentHash ?? null,
-            takenAt: m.takenAt ? new Date(m.takenAt) : null,
-            width: typeof m.width === 'number' ? m.width : null,
-            height: typeof m.height === 'number' ? m.height : null,
-            wasShrunk: Boolean(m.wasShrunk),
-            faceStatus: kind === 'video' ? 'skipped' : 'waiting',
-            sortOrder: idx,
+      ...(rawMedia.length > 0
+        ? {
+            media: {
+              create: rawMedia.map((m, idx) => {
+                const ticket = verifiedTickets.get(m.mediaId)!
+                const kind = ticket.kind as 'photo' | 'video'
+                return {
+                  id: ticket.mediaId,
+                  kind,
+                  r2OriginalKey: ticket.r2Key,
+                  muxAssetId: kind === 'video' ? ticket.muxAssetId : null,
+                  muxPlaybackId: kind === 'video' ? ticket.muxPlaybackId : null,
+                  muxStatus: kind === 'video' ? 'preparing' : null,
+                  originalFilename: m.originalFilename ?? null,
+                  mimeType: m.mimeType ?? (kind === 'video' ? 'video/mp4' : 'image/jpeg'),
+                  fileSizeBytes: typeof m.fileSizeBytes === 'number' ? m.fileSizeBytes : null,
+                  contentHash: m.contentHash ?? null,
+                  takenAt: m.takenAt ? new Date(m.takenAt) : null,
+                  width: typeof m.width === 'number' ? m.width : null,
+                  height: typeof m.height === 'number' ? m.height : null,
+                  wasShrunk: Boolean(m.wasShrunk),
+                  faceStatus: kind === 'video' ? 'skipped' : 'waiting',
+                  sortOrder: idx,
+                }
+              }),
+            },
           }
-        }),
-      },
+        : {}),
     },
     select: { id: true, media: { select: { id: true, kind: true } } },
   })

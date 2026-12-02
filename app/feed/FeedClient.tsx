@@ -76,6 +76,9 @@ export default function FeedClient({
   const [caption, setCaption] = useState('')
   const [selectedEvent, setSelectedEvent] = useState<string>('AUTO')
   const [showEventPicker, setShowEventPicker] = useState(false)
+  const [textComposerOpen, setTextComposerOpen] = useState(false)
+  const [submittingText, setSubmittingText] = useState(false)
+  const [textError, setTextError] = useState<string | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
 
   // Lightbox state
@@ -208,10 +211,48 @@ export default function FeedClient({
 
   async function handleSubmitUpload(e: React.FormEvent) {
     e.preventDefault()
-    if (!activeGuest || draftItems.length === 0 || isPublishingDraft) return
+    if (!activeGuest || isPublishingDraft || submittingText) return
 
     const captionToSend = caption
     const eventToSend = selectedEvent === 'AUTO' ? null : selectedEvent
+
+    // Text-only post (no photos/videos attached)
+    if (draftItems.length === 0) {
+      const trimmed = captionToSend.trim()
+      if (!trimmed) return
+      setSubmittingText(true)
+      setTextError(null)
+      try {
+        const res = await fetch('/api/feed/posts', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            caption: trimmed,
+            event: eventToSend,
+            postedByGuestId: activeGuest.id,
+            media: [],
+          }),
+        })
+        if (!res.ok) {
+          const data = (await res.json().catch(() => null)) as { error?: string } | null
+          setTextError(data?.error || 'Could not publish your note. Please try again.')
+          return
+        }
+        const data = (await res.json()) as { post?: FeedPostItem | null }
+        if (data.post) {
+          setPosts((prev) => [data.post!, ...prev.filter((p) => p.id !== data.post!.id)])
+        }
+        setCaption('')
+        setSelectedEvent('AUTO')
+        setShowEventPicker(false)
+        setTextComposerOpen(false)
+      } catch {
+        setTextError('Network error — please try again.')
+      } finally {
+        setSubmittingText(false)
+      }
+      return
+    }
 
     const ok = await publishDraft({
       caption: captionToSend,
@@ -227,6 +268,7 @@ export default function FeedClient({
       setCaption('')
       setSelectedEvent('AUTO')
       setShowEventPicker(false)
+      setTextComposerOpen(false)
     }
   }
 
@@ -485,67 +527,86 @@ export default function FeedClient({
           className="hidden"
         />
 
-        {draftItems.length === 0 ? (
-          <button
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
-            disabled={isPublishingDraft}
-            className="w-full py-3.5 px-5 bg-black text-white rounded-xl font-karla text-sm font-medium hover:bg-zinc-800 transition-colors cursor-pointer disabled:opacity-50 shadow-sm"
-          >
-            + Share photos &amp; videos
-          </button>
+        {draftItems.length === 0 && !textComposerOpen ? (
+          <div className="flex items-stretch gap-2.5">
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              disabled={isPublishingDraft}
+              className="flex-1 py-3.5 px-5 bg-black text-white rounded-xl font-karla text-sm font-medium hover:bg-zinc-800 transition-colors cursor-pointer disabled:opacity-50 shadow-sm"
+            >
+              + Share photos &amp; videos
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setTextComposerOpen(true)
+                setTextError(null)
+              }}
+              disabled={isPublishingDraft}
+              className="py-3.5 px-4 sm:px-5 bg-white/95 text-black border border-zinc-200 hover:border-sage rounded-xl font-karla text-sm font-medium transition-colors cursor-pointer disabled:opacity-50 shadow-sm shrink-0"
+            >
+              + Write a note
+            </button>
+          </div>
         ) : (
           <div className="bg-white/90 backdrop-blur-md rounded-2xl p-5 md:p-6 border border-zinc-200/80 shadow-sm space-y-4">
             <div className="flex items-center justify-between text-sm font-karla">
               <span className="text-black font-medium">
-                {(() => {
-                  const vids = draftItems.filter((i) => i.kind === 'video').length
-                  const pics = draftItems.length - vids
-                  const noun =
-                    vids > 0 && pics === 0
-                      ? vids === 1
-                        ? 'video'
-                        : 'videos'
-                      : pics > 0 && vids === 0
-                        ? pics === 1
-                          ? 'photo'
-                          : 'photos'
-                        : 'items'
-                  const suffix =
-                    uploadingDraftCount > 0
-                      ? ` · ${readyDraftCount} ready, ${uploadingDraftCount} uploading…`
-                      : readyDraftCount > 0
-                        ? ' · ready to post'
-                        : ''
-                  return `${draftItems.length} ${noun}${suffix}`
-                })()}
+                {draftItems.length === 0
+                  ? 'Write a note'
+                  : (() => {
+                      const vids = draftItems.filter((i) => i.kind === 'video').length
+                      const pics = draftItems.length - vids
+                      const noun =
+                        vids > 0 && pics === 0
+                          ? vids === 1
+                            ? 'video'
+                            : 'videos'
+                          : pics > 0 && vids === 0
+                            ? pics === 1
+                              ? 'photo'
+                              : 'photos'
+                            : 'items'
+                      const suffix =
+                        uploadingDraftCount > 0
+                          ? ` · ${readyDraftCount} ready, ${uploadingDraftCount} uploading…`
+                          : readyDraftCount > 0
+                            ? ' · ready to post'
+                            : ''
+                      return `${draftItems.length} ${noun}${suffix}`
+                    })()}
               </span>
               <div className="flex items-center gap-3">
                 <button
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
-                  disabled={isPublishingDraft || draftItems.length >= 50}
+                  disabled={isPublishingDraft || submittingText || draftItems.length >= 50}
                   className="text-xs text-sage font-medium hover:underline cursor-pointer disabled:opacity-50"
                 >
-                  + Add more
+                  {draftItems.length === 0 ? '+ Add photos & videos' : '+ Add more'}
                 </button>
                 <button
                   type="button"
                   onClick={() => {
                     clearDraft()
+                    setCaption('')
+                    setTextComposerOpen(false)
+                    setTextError(null)
                     setShowEventPicker(false)
                     setSelectedEvent('AUTO')
                   }}
-                  disabled={isPublishingDraft}
+                  disabled={isPublishingDraft || submittingText}
                   className="text-xs text-zinc-500 hover:text-black cursor-pointer disabled:opacity-50"
                 >
-                  Clear
+                  {draftItems.length === 0 ? 'Cancel' : 'Clear'}
                 </button>
               </div>
             </div>
 
             {/* Live thumbnail preview strip with per-item upload status */}
-            <div className="flex gap-2.5 overflow-x-auto pb-1">
+            {draftItems.length > 0 && (
+              <div className="flex gap-2.5 overflow-x-auto pb-1">
               {draftItems.map((item) => {
                 const isBusy =
                   item.status === 'queued' ||
@@ -635,15 +696,29 @@ export default function FeedClient({
                   </div>
                 )
               })}
-            </div>
+              </div>
+            )}
 
             <textarea
               value={caption}
-              onChange={(e) => setCaption(e.target.value)}
-              placeholder="Add an optional caption..."
-              rows={2}
+              onChange={(e) => {
+                setCaption(e.target.value)
+                if (textError) setTextError(null)
+              }}
+              placeholder={
+                draftItems.length === 0
+                  ? 'Share an update, toast, or memory...'
+                  : 'Add an optional caption...'
+              }
+              rows={draftItems.length === 0 ? 3 : 2}
+              autoFocus={draftItems.length === 0}
+              maxLength={2000}
               className="w-full px-3.5 py-2.5 rounded-xl border border-zinc-200 focus:border-sage focus:outline-none font-karla text-sm text-black bg-white"
             />
+
+            {textError && (
+              <p className="text-xs font-karla text-red-600">{textError}</p>
+            )}
 
             <div className="flex flex-wrap items-center justify-between gap-3">
               {showEventPicker ? (
@@ -686,47 +761,57 @@ export default function FeedClient({
                 </button>
               )}
 
-              <label className="inline-flex items-center gap-2 text-xs font-karla text-zinc-600 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={originalQuality}
-                  onChange={(e) => setOriginalQuality(e.target.checked)}
-                  className="accent-sage"
-                />
-                Original quality (slower on roaming data)
-              </label>
+              {draftItems.length > 0 && (
+                <label className="inline-flex items-center gap-2 text-xs font-karla text-zinc-600 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={originalQuality}
+                    onChange={(e) => setOriginalQuality(e.target.checked)}
+                    className="accent-sage"
+                  />
+                  Original quality (slower on roaming data)
+                </label>
+              )}
             </div>
 
             <button
               type="submit"
-              disabled={isPublishingDraft}
+              disabled={
+                isPublishingDraft ||
+                submittingText ||
+                (draftItems.length === 0 && !caption.trim())
+              }
               className="w-full py-3 bg-sage text-white rounded-xl font-karla font-medium hover:opacity-95 transition-opacity cursor-pointer disabled:opacity-50"
             >
-              {isPublishingDraft
-                ? uploadingDraftCount > 0
-                  ? 'Finishing uploads…'
-                  : 'Posting…'
-                : (() => {
-                    const postable = draftItems.filter(
-                      (i) => i.status !== 'duplicate' && i.status !== 'error'
-                    )
-                    const count = postable.length || draftItems.length
-                    const vids = postable.filter((i) => i.kind === 'video').length
-                    const pics = postable.length - vids
-                    const noun =
-                      vids > 0 && pics === 0
-                        ? count === 1
-                          ? 'video'
-                          : 'videos'
-                        : pics > 0 && vids === 0
+              {draftItems.length === 0
+                ? submittingText
+                  ? 'Posting…'
+                  : 'Post note'
+                : isPublishingDraft
+                  ? uploadingDraftCount > 0
+                    ? 'Finishing uploads…'
+                    : 'Posting…'
+                  : (() => {
+                      const postable = draftItems.filter(
+                        (i) => i.status !== 'duplicate' && i.status !== 'error'
+                      )
+                      const count = postable.length || draftItems.length
+                      const vids = postable.filter((i) => i.kind === 'video').length
+                      const pics = postable.length - vids
+                      const noun =
+                        vids > 0 && pics === 0
                           ? count === 1
-                            ? 'photo'
-                            : 'photos'
-                          : 'items'
-                    return uploadingDraftCount > 0
-                      ? `Post ${count} ${noun} (${uploadingDraftCount} uploading…)`
-                      : `Post ${count} ${noun}`
-                  })()}
+                            ? 'video'
+                            : 'videos'
+                          : pics > 0 && vids === 0
+                            ? count === 1
+                              ? 'photo'
+                              : 'photos'
+                            : 'items'
+                      return uploadingDraftCount > 0
+                        ? `Post ${count} ${noun} (${uploadingDraftCount} uploading…)`
+                        : `Post ${count} ${noun}`
+                    })()}
             </button>
           </div>
         )}
@@ -755,7 +840,15 @@ export default function FeedClient({
                 <button
                   key={pin.id}
                   type="button"
-                  onClick={() => pin.media.length > 0 && setLightbox({ post: pin, mediaIndex: 0 })}
+                  onClick={() => {
+                    if (pin.media.length > 0) {
+                      setLightbox({ post: pin, mediaIndex: 0 })
+                    } else {
+                      document
+                        .getElementById(`post-${pin.id}`)
+                        ?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+                    }
+                  }}
                   className="text-left bg-white/90 rounded-xl border border-zinc-200/80 overflow-hidden hover:border-sage transition-colors cursor-pointer flex items-center gap-3 p-2.5"
                 >
                   {cover && (
@@ -824,6 +917,7 @@ export default function FeedClient({
           {posts.map((post) => (
             <article
               key={post.id}
+              id={`post-${post.id}`}
               className="bg-white/95 rounded-2xl border border-zinc-200/80 shadow-sm overflow-hidden"
             >
               {/* Post header */}
@@ -1021,9 +1115,22 @@ export default function FeedClient({
                 </div>
               )}
 
+              {/* Text-only post body */}
+              {post.media.length === 0 && post.caption && (
+                <div className="px-5 pb-2 pt-0.5">
+                  <p
+                    className={`font-karla text-zinc-900 whitespace-pre-wrap leading-relaxed ${
+                      post.caption.length <= 180 ? 'text-base sm:text-lg' : 'text-[15px]'
+                    }`}
+                  >
+                    {post.caption}
+                  </p>
+                </div>
+              )}
+
               {/* Caption, tags, actions, comments */}
               <div className="px-5 py-4 space-y-3">
-                {post.caption && (
+                {post.media.length > 0 && post.caption && (
                   <p className="font-karla text-sm text-zinc-800 whitespace-pre-wrap leading-relaxed">
                     {post.caption}
                   </p>
