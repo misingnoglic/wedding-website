@@ -1,5 +1,5 @@
 import Link from 'next/link'
-import { getOptionalAuthenticatedFamily } from '@/lib/auth'
+import { getOptionalSession } from '@/lib/auth'
 import { db } from '@/lib/db'
 import { loadFamilyFlights } from '@/lib/flightData'
 import { flightEvents } from '@/lib/flightEvents'
@@ -17,6 +17,7 @@ import {
 } from '@/lib/itinerary'
 import { loadItinerary } from '@/lib/itineraryData'
 import LoginForm from '../rsvp/LoginForm'
+import AppLinks from './AppLinks'
 import ItineraryTimeline from './ItineraryTimeline'
 import ViewAsPicker from './ViewAsPicker'
 
@@ -26,7 +27,8 @@ export default async function Itinerary({ searchParams }: { searchParams: Promis
     const { as, now } = await searchParams
     // ?now=2026-12-12T15:50 (Cabo time) previews the live marker
     const nowOverride = parseCaboNow(now)
-    const family = await getOptionalAuthenticatedFamily()
+    const session = await getOptionalSession()
+    const family = session?.family ?? null
     const { entries, groups, groupMembers } = await loadItinerary()
 
     const isAdmin = family?.isAdmin ?? false
@@ -150,6 +152,9 @@ export default async function Itinerary({ searchParams }: { searchParams: Promis
             )}
 
             {content}
+
+            {/* Guests only: an admin acting as a family would move their device's subscription to it */}
+            {family && !isAdmin && !session?.impersonatedByFamilyId && <AppLinks />}
         </div>
     )
 }
