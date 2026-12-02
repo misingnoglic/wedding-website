@@ -1,6 +1,7 @@
 'use client'
 
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import MuxPlayer from '@mux/mux-player-react'
 import type { FeedMediaItem, FeedPostItem, FeedTagItem, GuestDirectoryItem } from '@/lib/feedData'
 import { eventLabel, WEDDING_EVENTS } from '@/lib/feedEvents'
 import { useUploadManager } from '@/app/components/UploadManagerProvider'
@@ -36,6 +37,15 @@ function formatDate(iso: string | null): string {
   }
 }
 
+function pauseOtherVideos(activeEl: EventTarget | null) {
+  if (typeof document === 'undefined') return
+  document.querySelectorAll('mux-player').forEach((el) => {
+    if (el !== activeEl && typeof (el as unknown as HTMLMediaElement).pause === 'function') {
+      ;(el as unknown as HTMLMediaElement).pause()
+    }
+  })
+}
+
 export default function FeedClient({
   initialPosts,
   initialNextCursor,
@@ -57,6 +67,7 @@ export default function FeedClient({
   const [selectedFiles, setSelectedFiles] = useState<File[]>([])
   const [caption, setCaption] = useState('')
   const [selectedEvent, setSelectedEvent] = useState<string>('AUTO')
+  const [showEventPicker, setShowEventPicker] = useState(false)
   const fileInputRef = useRef<HTMLInputElement>(null)
 
   // Lightbox state
@@ -67,6 +78,61 @@ export default function FeedClient({
   const [commentDrafts, setCommentDrafts] = useState<Record<string, string>>({})
   const [submittingComment, setSubmittingComment] = useState<Record<string, boolean>>({})
   const [likeInFlight, setLikeInFlight] = useState<Record<string, boolean>>({})
+
+  // Poll Mux video status every 3s while any visible video is still preparing
+  const preparingVideoKey = posts
+    .flatMap((p) => p.media)
+    .filter((m) => m.kind === 'video' && m.muxStatus === 'preparing')
+    .map((m) => m.id)
+    .join(',')
+
+  useEffect(() => {
+    if (!preparingVideoKey) return
+    let cancelled = false
+
+    async function checkVideoStatus() {
+      try {
+        const res = await fetch(
+          `/api/feed/video-status?ids=${encodeURIComponent(preparingVideoKey)}`
+        )
+        if (!res.ok || cancelled) return
+        const data = (await res.json()) as {
+          videos?: Array<{
+            id: string
+            muxStatus: string | null
+            muxPlaybackId: string | null
+            muxPlaybackToken: string | null
+            muxThumbToken: string | null
+            thumbUrl: string | null
+            displayUrl: string | null
+            durationSec: number | null
+            width: number | null
+            height: number | null
+          }>
+        }
+        const byId = new Map((data.videos ?? []).map((v) => [v.id, v]))
+        const hasChanges = (data.videos ?? []).some((v) => v.muxStatus !== 'preparing')
+        if (!hasChanges || cancelled) return
+
+        const applyUpdates = (p: FeedPostItem): FeedPostItem => ({
+          ...p,
+          media: p.media.map((m) => {
+            const upd = byId.get(m.id)
+            return upd ? { ...m, ...upd } : m
+          }),
+        })
+        setPosts((prev) => prev.map(applyUpdates))
+        setLightbox((prev) => (prev ? { ...prev, post: applyUpdates(prev.post) } : null))
+      } catch {}
+    }
+
+    const timer = setInterval(checkVideoStatus, 3000)
+    checkVideoStatus()
+    return () => {
+      cancelled = true
+      clearInterval(timer)
+    }
+  }, [preparingVideoKey])
 
   const activeGuest = partyGuests.find((g) => g.id === activeGuestId) ?? partyGuests[0] ?? null
   const needsGuestChoice = partyGuests.length > 1 && !activeGuestId
@@ -372,50 +438,66 @@ export default function FeedClient({
       </div>
 
       {/* Upload composer */}
-      <form
-        onSubmit={handleSubmitUpload}
-        className="bg-white/90 backdrop-blur-md rounded-2xl p-5 md:p-6 border border-zinc-200/80 shadow-sm space-y-4"
-      >
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div>
-            <h2 className="font-sans text-lg text-black">Share photos</h2>
-            <p className="font-karla text-xs text-zinc-500 mt-0.5">
-              Pick a whole batch at once — caption and tags are optional.
-            </p>
-          </div>
-          <div>
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept="image/*"
-              multiple
-              onChange={handleFileChange}
-              className="hidden"
-            />
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              disabled={isUploading}
-              className="w-full sm:w-auto px-5 py-2.5 bg-black text-white rounded-lg font-karla text-sm font-medium hover:bg-zinc-800 transition-colors cursor-pointer disabled:opacity-50"
-            >
-              + Pick photos
-            </button>
-          </div>
-        </div>
+      <form onSubmit={handleSubmitUpload}>
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept="image/*,video/*"
+          multiple
+          onChange={handleFileChange}
+          className="hidden"
+        />
 
-        {selectedFiles.length > 0 && (
-          <div className="space-y-4 pt-2 border-t border-zinc-100">
+        {selectedFiles.length === 0 ? (
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            disabled={isUploading}
+            className="w-full py-3.5 px-5 bg-black text-white rounded-xl font-karla text-sm font-medium hover:bg-zinc-800 transition-colors cursor-pointer disabled:opacity-50 shadow-sm"
+          >
+            + Share photos &amp; videos
+          </button>
+        ) : (
+          <div className="bg-white/90 backdrop-blur-md rounded-2xl p-5 md:p-6 border border-zinc-200/80 shadow-sm space-y-4">
             <div className="flex items-center justify-between text-sm font-karla">
               <span className="text-black font-medium">
-                {selectedFiles.length} photo{selectedFiles.length === 1 ? '' : 's'} selected
+                {(() => {
+                  const vids = selectedFiles.filter((f) => f.type.startsWith('video/')).length
+                  const pics = selectedFiles.length - vids
+                  const noun =
+                    vids > 0 && pics === 0
+                      ? vids === 1
+                        ? 'video'
+                        : 'videos'
+                      : pics > 0 && vids === 0
+                        ? pics === 1
+                          ? 'photo'
+                          : 'photos'
+                        : 'items'
+                  return `${selectedFiles.length} ${noun} selected`
+                })()}
               </span>
-              <button
-                type="button"
-                onClick={() => setSelectedFiles([])}
-                className="text-xs text-zinc-500 hover:text-black cursor-pointer"
-              >
-                Clear
-              </button>
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  disabled={isUploading}
+                  className="text-xs text-sage font-medium hover:underline cursor-pointer disabled:opacity-50"
+                >
+                  + Add more
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedFiles([])
+                    setShowEventPicker(false)
+                    setSelectedEvent('AUTO')
+                  }}
+                  className="text-xs text-zinc-500 hover:text-black cursor-pointer"
+                >
+                  Clear
+                </button>
+              </div>
             </div>
 
             <textarea
@@ -427,24 +509,45 @@ export default function FeedClient({
             />
 
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-2">
-                <label className="text-xs font-karla text-zinc-500" htmlFor="feed-event-select">
-                  Event:
-                </label>
-                <select
-                  id="feed-event-select"
-                  value={selectedEvent}
-                  onChange={(e) => setSelectedEvent(e.target.value)}
-                  className="px-3 py-1.5 rounded-lg border border-zinc-200 bg-white font-karla text-xs text-black"
+              {showEventPicker ? (
+                <div className="flex items-center gap-2">
+                  <label className="text-xs font-karla text-zinc-500" htmlFor="feed-event-select">
+                    Event:
+                  </label>
+                  <select
+                    id="feed-event-select"
+                    value={selectedEvent}
+                    onChange={(e) => setSelectedEvent(e.target.value)}
+                    className="px-3 py-1.5 rounded-lg border border-zinc-200 bg-white font-karla text-xs text-black"
+                  >
+                    <option value="AUTO">Auto-detect from date</option>
+                    {WEDDING_EVENTS.map((ev) => (
+                      <option key={ev.id} value={ev.id}>
+                        {ev.label}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedEvent('AUTO')
+                      setShowEventPicker(false)
+                    }}
+                    className="text-xs text-zinc-400 hover:text-black cursor-pointer"
+                    aria-label="Remove event override"
+                  >
+                    ✕
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setShowEventPicker(true)}
+                  className="text-xs font-karla text-zinc-500 hover:text-black underline underline-offset-2 cursor-pointer"
                 >
-                  <option value="AUTO">Auto-detect from photo time</option>
-                  {WEDDING_EVENTS.map((ev) => (
-                    <option key={ev.id} value={ev.id}>
-                      {ev.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
+                  + Add an event
+                </button>
+              )}
 
               <label className="inline-flex items-center gap-2 text-xs font-karla text-zinc-600 cursor-pointer">
                 <input
@@ -462,14 +565,26 @@ export default function FeedClient({
               disabled={isUploading}
               className="w-full py-3 bg-sage text-white rounded-xl font-karla font-medium hover:opacity-95 transition-opacity cursor-pointer disabled:opacity-50"
             >
-              {isUploading ? 'Uploading...' : `Post ${selectedFiles.length} photo${selectedFiles.length === 1 ? '' : 's'}`}
+              {isUploading
+                ? 'Uploading...'
+                : (() => {
+                    const vids = selectedFiles.filter((f) => f.type.startsWith('video/')).length
+                    const pics = selectedFiles.length - vids
+                    const noun =
+                      vids > 0 && pics === 0
+                        ? vids === 1
+                          ? 'video'
+                          : 'videos'
+                        : pics > 0 && vids === 0
+                          ? pics === 1
+                            ? 'photo'
+                            : 'photos'
+                          : 'items'
+                    return `Post ${selectedFiles.length} ${noun}`
+                  })()}
             </button>
           </div>
         )}
-
-        <p className="font-karla text-xs text-zinc-500 bg-zinc-50 rounded-xl px-3.5 py-2.5 border border-zinc-100 leading-relaxed">
-          <strong className="text-zinc-700">Photos here are tagged automatically.</strong> Face recognition matches guests in photos so everyone can find theirs. You can fix or remove a tag anytime. Only logged-in guests can see Photo Feed.
-        </p>
       </form>
 
       {/* Post-upload "What your photos did" & "Who's in this?" */}
@@ -628,6 +743,99 @@ export default function FeedClient({
                     const remaining = post.media.length - 6
                     const showMoreOverlay = idx === 5 && remaining > 0
                     const src = post.media.length === 1 ? m.displayUrl ?? m.thumbUrl : m.thumbUrl ?? m.displayUrl
+
+                    // Inline playable video in feed cards
+                    if (m.kind === 'video') {
+                      if (m.muxStatus === 'ready' && m.muxPlaybackId) {
+                        const isPortrait =
+                          Boolean(m.width && m.height && m.height > m.width)
+                        return (
+                          <div
+                            key={m.id}
+                            className={`relative overflow-hidden bg-black ${
+                              post.media.length === 1
+                                ? 'w-full max-h-[34rem] flex items-center justify-center'
+                                : 'aspect-square flex items-center justify-center'
+                            }`}
+                          >
+                            <MuxPlayer
+                              playbackId={m.muxPlaybackId}
+                              tokens={
+                                m.muxPlaybackToken
+                                  ? {
+                                      playback: m.muxPlaybackToken,
+                                      ...(m.muxThumbToken ? { thumbnail: m.muxThumbToken } : {}),
+                                    }
+                                  : undefined
+                              }
+                              poster={m.thumbUrl ?? undefined}
+                              streamType="on-demand"
+                              playsInline
+                              onPlay={(e) => pauseOtherVideos(e.currentTarget)}
+                              style={
+                                post.media.length === 1
+                                  ? {
+                                      width: '100%',
+                                      height: isPortrait ? 'min(75vh, 34rem)' : 'auto',
+                                      maxHeight: '34rem',
+                                      '--media-object-fit': 'contain',
+                                    }
+                                  : {
+                                      width: '100%',
+                                      height: '100%',
+                                      '--media-object-fit': 'cover',
+                                    }
+                              }
+                            />
+                            <button
+                              type="button"
+                              onClick={() => setLightbox({ post, mediaIndex: idx })}
+                              className="absolute top-2.5 right-2.5 z-10 px-2.5 py-1 rounded-full bg-black/60 hover:bg-black/80 text-white text-[11px] font-karla cursor-pointer backdrop-blur-sm"
+                            >
+                              Expand
+                            </button>
+                            {showMoreOverlay && (
+                              <button
+                                type="button"
+                                onClick={() => setLightbox({ post, mediaIndex: idx })}
+                                className="absolute inset-0 z-20 bg-black/55 flex items-center justify-center text-white font-sans text-2xl cursor-pointer"
+                              >
+                                +{remaining}
+                              </button>
+                            )}
+                          </div>
+                        )
+                      }
+                      return (
+                        <button
+                          key={m.id}
+                          type="button"
+                          onClick={() => setLightbox({ post, mediaIndex: idx })}
+                          className={`relative overflow-hidden bg-zinc-900 text-zinc-200 cursor-pointer flex flex-col items-center justify-center gap-2.5 px-4 text-center ${
+                            post.media.length === 1 ? 'w-full h-72' : 'aspect-square'
+                          }`}
+                        >
+                          {m.muxStatus === 'errored' ? (
+                            <span className="text-xs font-karla text-zinc-300">
+                              Video could not be processed
+                            </span>
+                          ) : (
+                            <>
+                              <span className="w-6 h-6 rounded-full border-2 border-white/30 border-t-white animate-spin" />
+                              <span className="text-xs font-karla text-zinc-200">
+                                Processing video…
+                              </span>
+                            </>
+                          )}
+                          {showMoreOverlay && (
+                            <div className="absolute inset-0 bg-black/55 flex items-center justify-center text-white font-sans text-2xl">
+                              +{remaining}
+                            </div>
+                          )}
+                        </button>
+                      )
+                    }
+
                     return (
                       <button
                         key={m.id}

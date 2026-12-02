@@ -5,7 +5,7 @@ import { getOptionalSession } from '@/lib/auth'
 import { loadFeedPosts } from '@/lib/feedData'
 import { guessWeddingEvent, isWeddingEvent } from '@/lib/feedEvents'
 import { enqueueFaceJobs } from '@/lib/faceQueue'
-import { verifyUploadTicket } from '@/lib/uploadTicket'
+import { parseAndVerifyUploadTicket, type VerifiedUploadTicket } from '@/lib/uploadTicket'
 
 export async function GET(req: Request) {
   const session = await getOptionalSession()
@@ -24,9 +24,9 @@ export async function GET(req: Request) {
 
   const taggedGuestIds = taggedParam
     ? taggedParam
-        .split(',')
-        .map((s) => s.trim())
-        .filter(Boolean)
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean)
     : []
 
   const result = await loadFeedPosts({
@@ -47,8 +47,11 @@ export async function GET(req: Request) {
 
 interface IncomingMediaItem {
   mediaId: string
-  r2OriginalKey: string
+  kind?: 'photo' | 'video'
+  r2OriginalKey?: string | null
   uploadTicket?: string
+  muxAssetId?: string | null
+  muxPlaybackId?: string | null
   originalFilename?: string | null
   mimeType?: string | null
   fileSizeBytes?: number | null
@@ -89,28 +92,37 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: 'No guest found for this family.' }, { status: 400 })
   }
 
-  // Verify every media item carries a valid HMAC upload ticket minted by this family
+  // Verify every media item carries a valid HMAC upload ticket minted by this family,
+  // and derive kind, muxAssetId, and muxPlaybackId strictly from the verified ticket.
   const seenIds = new Set<string>()
   const seenKeys = new Set<string>()
+  const verifiedTickets = new Map<string, VerifiedUploadTicket>()
   for (const m of rawMedia) {
     if (
       typeof m?.mediaId !== 'string' ||
       typeof m?.r2OriginalKey !== 'string' ||
       seenIds.has(m.mediaId) ||
-      seenKeys.has(m.r2OriginalKey) ||
-      !verifyUploadTicket(m.uploadTicket, {
-        familyId: session.family.id,
-        mediaId: m.mediaId,
-        r2Key: m.r2OriginalKey,
-      })
+      seenKeys.has(m.r2OriginalKey)
     ) {
       return NextResponse.json(
-        { error: 'Invalid or expired upload authorization. Please re-upload your photos.' },
+        { error: 'Invalid or duplicate media item in post.' },
+        { status: 400 }
+      )
+    }
+    const verified = parseAndVerifyUploadTicket(m.uploadTicket, {
+      familyId: session.family.id,
+      mediaId: m.mediaId,
+      r2Key: m.r2OriginalKey,
+    })
+    if (!verified || (verified.kind !== 'photo' && verified.kind !== 'video')) {
+      return NextResponse.json(
+        { error: 'Invalid or expired upload authorization. Please re-upload your media.' },
         { status: 403 }
       )
     }
     seenIds.add(m.mediaId)
     seenKeys.add(m.r2OriginalKey)
+    verifiedTickets.set(m.mediaId, verified)
   }
 
   // Prevent ticket replay or claiming an already-attached R2 key
@@ -125,7 +137,7 @@ export async function POST(req: Request) {
   })
   if (alreadyClaimed) {
     return NextResponse.json(
-      { error: 'One or more uploaded photos were already posted.' },
+      { error: 'One or more uploaded items were already posted.' },
       { status: 409 }
     )
   }
@@ -143,28 +155,38 @@ export async function POST(req: Request) {
       caption,
       event,
       media: {
-        create: rawMedia.map((m, idx) => ({
-          id: m.mediaId,
-          kind: 'photo',
-          r2OriginalKey: m.r2OriginalKey,
-          originalFilename: m.originalFilename ?? null,
-          mimeType: m.mimeType ?? 'image/jpeg',
-          fileSizeBytes: typeof m.fileSizeBytes === 'number' ? m.fileSizeBytes : null,
-          contentHash: m.contentHash ?? null,
-          takenAt: m.takenAt ? new Date(m.takenAt) : null,
-          width: typeof m.width === 'number' ? m.width : null,
-          height: typeof m.height === 'number' ? m.height : null,
-          wasShrunk: Boolean(m.wasShrunk),
-          faceStatus: 'waiting',
-          sortOrder: idx,
-        })),
+        create: rawMedia.map((m, idx) => {
+          const ticket = verifiedTickets.get(m.mediaId)!
+          const kind = ticket.kind as 'photo' | 'video'
+          return {
+            id: ticket.mediaId,
+            kind,
+            r2OriginalKey: ticket.r2Key,
+            muxAssetId: kind === 'video' ? ticket.muxAssetId : null,
+            muxPlaybackId: kind === 'video' ? ticket.muxPlaybackId : null,
+            muxStatus: kind === 'video' ? 'preparing' : null,
+            originalFilename: m.originalFilename ?? null,
+            mimeType: m.mimeType ?? (kind === 'video' ? 'video/mp4' : 'image/jpeg'),
+            fileSizeBytes: typeof m.fileSizeBytes === 'number' ? m.fileSizeBytes : null,
+            contentHash: m.contentHash ?? null,
+            takenAt: m.takenAt ? new Date(m.takenAt) : null,
+            width: typeof m.width === 'number' ? m.width : null,
+            height: typeof m.height === 'number' ? m.height : null,
+            wasShrunk: Boolean(m.wasShrunk),
+            faceStatus: kind === 'video' ? 'skipped' : 'waiting',
+            sortOrder: idx,
+          }
+        }),
       },
     },
-    select: { id: true, media: { select: { id: true } } },
+    select: { id: true, media: { select: { id: true, kind: true } } },
   })
 
+  const photoMediaIds = post.media.filter((m) => m.kind === 'photo').map((m) => m.id)
+  if (photoMediaIds.length > 0) {
+    after(() => enqueueFaceJobs(photoMediaIds))
+  }
   const mediaIds = post.media.map((m) => m.id)
-  after(() => enqueueFaceJobs(mediaIds))
 
   const { posts } = await loadFeedPosts({
     viewerFamilyId: session.family.id,

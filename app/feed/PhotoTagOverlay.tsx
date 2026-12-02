@@ -1,6 +1,7 @@
 'use client'
 
 import { useState } from 'react'
+import MuxPlayer from '@mux/mux-player-react'
 import type { FeedFaceItem, FeedMediaItem, FeedTagItem, GuestDirectoryItem } from '@/lib/feedData'
 
 export default function PhotoTagOverlay({
@@ -69,51 +70,97 @@ export default function PhotoTagOverlay({
 
   return (
     <div className="w-full space-y-3">
-      {/* Image with clickable face boxes */}
-      <div className="relative inline-block mx-auto max-w-full">
-        {media.displayUrl && (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img
-            src={media.displayUrl}
-            alt="Wedding photo"
-            className="max-h-[68vh] w-auto max-w-full rounded-lg object-contain mx-auto"
-          />
-        )}
-        {media.faces.map((face) => {
-          const tag = tagByFaceId.get(face.id)
-          return (
-            <button
-              key={face.id}
-              type="button"
-              onClick={() => {
-                setActiveFace(face)
-                setManualOpen(false)
-                setSearch('')
+      {/* Video player OR image with clickable face boxes */}
+      {media.kind === 'video' ? (
+        <div className="w-full max-w-3xl mx-auto rounded-xl overflow-hidden bg-black">
+          {media.muxPlaybackId && media.muxStatus === 'ready' ? (
+            <MuxPlayer
+              playbackId={media.muxPlaybackId}
+              tokens={
+                media.muxPlaybackToken
+                  ? {
+                      playback: media.muxPlaybackToken,
+                      ...(media.muxThumbToken ? { thumbnail: media.muxThumbToken } : {}),
+                    }
+                  : undefined
+              }
+              streamType="on-demand"
+              playsInline
+              onPlay={(e) => {
+                document.querySelectorAll('mux-player').forEach((el) => {
+                  if (
+                    el !== e.currentTarget &&
+                    typeof (el as unknown as HTMLMediaElement).pause === 'function'
+                  ) {
+                    ;(el as unknown as HTMLMediaElement).pause()
+                  }
+                })
               }}
               style={{
-                left: `${face.boxX * 100}%`,
-                top: `${face.boxY * 100}%`,
-                width: `${face.boxW * 100}%`,
-                height: `${face.boxH * 100}%`,
+                width: '100%',
+                height: 'min(68vh, 38rem)',
+                '--media-object-fit': 'contain',
               }}
-              className={`absolute rounded-md border-2 transition-colors cursor-pointer ${
-                activeFace?.id === face.id
-                  ? 'border-sage bg-sage/15'
-                  : tag
-                    ? 'border-white/70 hover:border-sage'
-                    : 'border-amber-300/80 border-dashed hover:border-amber-200'
-              }`}
-              title={tag ? tag.guestName : 'Tap to tag'}
-            >
-              {tag && (
-                <span className="absolute -bottom-6 left-1/2 -translate-x-1/2 whitespace-nowrap px-2 py-0.5 rounded-full bg-black/75 text-white text-[11px] font-karla">
-                  {tag.guestName}
-                </span>
+            />
+          ) : (
+            <div className="py-24 px-4 flex flex-col items-center justify-center gap-3 text-center text-zinc-300 font-karla text-sm">
+              {media.muxStatus === 'errored' ? (
+                <span>Video could not be processed. You can still download the original file above.</span>
+              ) : (
+                <>
+                  <span className="w-6 h-6 rounded-full border-2 border-white/30 border-t-white animate-spin" />
+                  <span>Processing video… it will be playable in a few seconds.</span>
+                </>
               )}
-            </button>
-          )
-        })}
-      </div>
+            </div>
+          )}
+        </div>
+      ) : (
+        <div className="relative inline-block mx-auto max-w-full">
+          {media.displayUrl && (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={media.displayUrl}
+              alt="Wedding photo"
+              className="max-h-[68vh] w-auto max-w-full rounded-lg object-contain mx-auto"
+            />
+          )}
+          {media.faces.map((face) => {
+            const tag = tagByFaceId.get(face.id)
+            return (
+              <button
+                key={face.id}
+                type="button"
+                onClick={() => {
+                  setActiveFace(face)
+                  setManualOpen(false)
+                  setSearch('')
+                }}
+                style={{
+                  left: `${face.boxX * 100}%`,
+                  top: `${face.boxY * 100}%`,
+                  width: `${face.boxW * 100}%`,
+                  height: `${face.boxH * 100}%`,
+                }}
+                className={`absolute rounded-md border-2 transition-colors cursor-pointer ${
+                  activeFace?.id === face.id
+                    ? 'border-sage bg-sage/15'
+                    : tag
+                      ? 'border-white/70 hover:border-sage'
+                      : 'border-amber-300/80 border-dashed hover:border-amber-200'
+                }`}
+                title={tag ? tag.guestName : 'Tap to tag'}
+              >
+                {tag && (
+                  <span className="absolute -bottom-6 left-1/2 -translate-x-1/2 whitespace-nowrap px-2 py-0.5 rounded-full bg-black/75 text-white text-[11px] font-karla">
+                    {tag.guestName}
+                  </span>
+                )}
+              </button>
+            )
+          })}
+        </div>
+      )}
 
       {/* Tag pills + manual "+ Tag someone" button */}
       <div className="flex flex-wrap items-center justify-center gap-2">

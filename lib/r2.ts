@@ -4,6 +4,10 @@ import {
   GetObjectCommand,
   DeleteObjectsCommand,
   HeadObjectCommand,
+  CreateMultipartUploadCommand,
+  UploadPartCommand,
+  CompleteMultipartUploadCommand,
+  AbortMultipartUploadCommand,
 } from '@aws-sdk/client-s3'
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
 
@@ -127,6 +131,68 @@ export async function deleteR2Objects(keys: Array<string | null | undefined>): P
         Objects: validKeys.map((Key) => ({ Key })),
         Quiet: true,
       },
+    })
+  )
+}
+
+export async function startR2MultipartUpload(
+  key: string,
+  contentType: string
+): Promise<string> {
+  const client = getR2Client()
+  const res = await client.send(
+    new CreateMultipartUploadCommand({
+      Bucket: getR2Bucket(),
+      Key: key,
+      ContentType: contentType,
+    })
+  )
+  if (!res.UploadId) {
+    throw new Error('R2 did not return an UploadId')
+  }
+  return res.UploadId
+}
+
+export async function signR2UploadPartUrl(
+  key: string,
+  uploadId: string,
+  partNumber: number,
+  expiresInSeconds = 3600
+): Promise<string> {
+  const client = getR2Client()
+  const command = new UploadPartCommand({
+    Bucket: getR2Bucket(),
+    Key: key,
+    UploadId: uploadId,
+    PartNumber: partNumber,
+  })
+  return getSignedUrl(client, command, { expiresIn: expiresInSeconds })
+}
+
+export async function completeR2MultipartUpload(
+  key: string,
+  uploadId: string,
+  parts: Array<{ PartNumber: number; ETag: string }>
+): Promise<void> {
+  const client = getR2Client()
+  const sorted = [...parts].sort((a, b) => a.PartNumber - b.PartNumber)
+  await client.send(
+    new CompleteMultipartUploadCommand({
+      Bucket: getR2Bucket(),
+      Key: key,
+      UploadId: uploadId,
+      MultipartUpload: { Parts: sorted },
+    })
+  )
+}
+
+export async function abortR2MultipartUpload(key: string, uploadId: string): Promise<void> {
+  const client = getR2Client()
+  await client.send(
+    new AbortMultipartUploadCommand({
+      Bucket: getR2Bucket(),
+      Key: key,
+      UploadId: uploadId,
     })
   )
 }

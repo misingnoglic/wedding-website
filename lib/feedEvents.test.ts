@@ -3,18 +3,18 @@ import assert from 'node:assert/strict'
 import { guessWeddingEvent, inferExtensionFromMimeOrName } from './feedEvents'
 
 describe('guessWeddingEvent', () => {
-  it('maps Cabo local dates to Welcome, Rehearsal, Wedding, and after-party', () => {
+  it('maps Cabo local dates to Welcome, Wedding, after-party, or null outside event times', () => {
     // Dec 10 6:00 PM Cabo (UTC-7) = Dec 11 01:00 UTC
     assert.equal(guessWeddingEvent('2026-12-11T01:00:00Z'), 'WELCOME')
-    // Dec 11 7:30 PM Cabo = Dec 12 02:30 UTC
-    assert.equal(guessWeddingEvent('2026-12-12T02:30:00Z'), 'REHEARSAL')
+    // Dec 11 7:30 PM Cabo (non-public event day) = null
+    assert.equal(guessWeddingEvent('2026-12-12T02:30:00Z'), null)
     // Dec 12 4:00 PM Cabo = Dec 12 23:00 UTC
     assert.equal(guessWeddingEvent('2026-12-12T23:00:00Z'), 'WEDDING')
     // Dec 13 2:00 AM Cabo (after-party) = Dec 13 09:00 UTC
     assert.equal(guessWeddingEvent('2026-12-13T09:00:00Z'), 'WEDDING')
-    // Dec 13 10:00 AM Cabo = Dec 13 17:00 UTC
-    assert.equal(guessWeddingEvent('2026-12-13T17:00:00Z'), 'OTHER')
-    assert.equal(guessWeddingEvent(null), 'OTHER')
+    // Dec 13 10:00 AM Cabo (outside event times) = null
+    assert.equal(guessWeddingEvent('2026-12-13T17:00:00Z'), null)
+    assert.equal(guessWeddingEvent(null), null)
   })
 
   it('infers clean file extensions from mime or filename', () => {

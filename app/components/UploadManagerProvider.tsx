@@ -11,6 +11,102 @@ import {
 import { hashFileSha256, preparePhotoForUpload, type PreparedPhoto } from '@/lib/clientResize'
 import type { FeedPostItem } from '@/lib/feedData'
 
+function isVideoFile(file: File): boolean {
+  if (file.type.startsWith('video/')) return true
+  return /\.(mp4|mov|m4v|webm|hevc)$/i.test(file.name)
+}
+
+async function uploadVideoToR2Multipart(file: File): Promise<{
+  mediaId: string
+  r2Key: string
+  uploadTicket: string
+  muxAssetId: string | null
+  muxPlaybackId: string | null
+}> {
+  const startRes = await fetch('/api/feed/video-upload/start', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      filename: file.name,
+      mimeType: file.type || 'video/mp4',
+    }),
+  })
+  if (!startRes.ok) throw new Error('Could not start video upload')
+  const { mediaId, r2Key, uploadId, multipartTicket, partSize } = (await startRes.json()) as {
+    mediaId: string
+    r2Key: string
+    uploadId: string
+    multipartTicket: string
+    partSize: number
+  }
+
+  const totalParts = Math.max(1, Math.ceil(file.size / partSize))
+  const parts: Array<{ PartNumber: number; ETag: string }> = new Array(totalParts)
+  let nextPart = 0
+
+  try {
+    const uploadPartWorker = async () => {
+      while (true) {
+        const idx = nextPart++
+        if (idx >= totalParts) break
+        const partNumber = idx + 1
+        const chunk = file.slice(idx * partSize, Math.min(file.size, (idx + 1) * partSize))
+
+        let etag: string | null = null
+        let lastErr: unknown = null
+        for (let attempt = 1; attempt <= 3; attempt++) {
+          try {
+            const urlRes = await fetch('/api/feed/video-upload/part-url', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ mediaId, r2Key, uploadId, multipartTicket, partNumber }),
+            })
+            if (!urlRes.ok) throw new Error('Could not sign part URL')
+            const { uploadUrl } = (await urlRes.json()) as { uploadUrl: string }
+
+            const putRes = await fetch(uploadUrl, { method: 'PUT', body: chunk })
+            if (!putRes.ok) throw new Error(`Part ${partNumber} failed (${putRes.status})`)
+            etag = putRes.headers.get('etag') || putRes.headers.get('ETag')
+            if (!etag) throw new Error('Missing ETag header from R2 (check R2 CORS ExposeHeaders)')
+            break
+          } catch (err) {
+            lastErr = err
+            if (attempt < 3) {
+              await new Promise((r) => setTimeout(r, 800 * attempt * attempt))
+            }
+          }
+        }
+        if (!etag) throw lastErr ?? new Error(`Part ${partNumber} failed`)
+        parts[idx] = { PartNumber: partNumber, ETag: etag }
+      }
+    }
+
+    const concurrency = Math.min(3, totalParts)
+    await Promise.all(Array.from({ length: concurrency }, () => uploadPartWorker()))
+
+    const completeRes = await fetch('/api/feed/video-upload/complete', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mediaId, r2Key, uploadId, multipartTicket, parts }),
+    })
+    if (!completeRes.ok) throw new Error('Could not finalize video upload')
+    return (await completeRes.json()) as {
+      mediaId: string
+      r2Key: string
+      uploadTicket: string
+      muxAssetId: string | null
+      muxPlaybackId: string | null
+    }
+  } catch (err) {
+    await fetch('/api/feed/video-upload/complete', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mediaId, r2Key, uploadId, multipartTicket, abort: true }),
+    }).catch(() => {})
+    throw err
+  }
+}
+
 const ORIGINAL_QUALITY_KEY = 'wedding_original_quality'
 
 export interface UploadBatchStatus {
@@ -20,6 +116,8 @@ export interface UploadBatchStatus {
   completed: number
   skippedDuplicates: number
   failed: number
+  photoCount: number
+  videoCount: number
   error: string | null
   createdPostId: string | null
   createdMediaIds: string[]
@@ -120,6 +218,8 @@ export default function UploadManagerProvider({ children }: { children: React.Re
       if (files.length === 0) return
 
       const batchId = `batch_${Date.now()}`
+      const initialVideoCount = files.filter((f) => f.type.startsWith('video/')).length
+      const initialPhotoCount = files.length - initialVideoCount
       setActiveBatch({
         id: batchId,
         phase: 'preparing',
@@ -127,6 +227,8 @@ export default function UploadManagerProvider({ children }: { children: React.Re
         completed: 0,
         skippedDuplicates: 0,
         failed: 0,
+        photoCount: initialPhotoCount,
+        videoCount: initialVideoCount,
         error: null,
         createdPostId: null,
         createdMediaIds: [],
@@ -143,40 +245,50 @@ export default function UploadManagerProvider({ children }: { children: React.Re
       } catch {}
 
       try {
-        // 1. Fingerprint originals first so duplicates are skipped before any resizing
+        // Separate photos and videos (unlimited-length videos go straight to Mux Direct Upload)
+        const photoFiles: File[] = []
+        const videoFiles: File[] = []
+        for (const f of files) {
+          if (isVideoFile(f)) videoFiles.push(f)
+          else photoFiles.push(f)
+        }
+
+        // 1. Fingerprint photo originals first so duplicates are skipped before any resizing
         const hashes: string[] = []
-        for (const file of files) {
+        for (const file of photoFiles) {
           hashes.push(await hashFileSha256(file))
         }
 
         let existingSet = new Set<string>()
-        try {
-          const dupRes = await fetch('/api/feed/check-duplicates', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ hashes }),
-          })
-          if (dupRes.ok) {
-            const dupData = (await dupRes.json()) as { existingHashes?: string[] }
-            existingSet = new Set(dupData.existingHashes ?? [])
-          }
-        } catch {}
+        if (hashes.length > 0) {
+          try {
+            const dupRes = await fetch('/api/feed/check-duplicates', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ hashes }),
+            })
+            if (dupRes.ok) {
+              const dupData = (await dupRes.json()) as { existingHashes?: string[] }
+              existingSet = new Set(dupData.existingHashes ?? [])
+            }
+          } catch {}
+        }
 
         const seenInBatch = new Set<string>()
-        const toProcess: Array<{ file: File; hash: string }> = []
+        const toProcessPhotos: Array<{ file: File; hash: string }> = []
         let skippedDuplicates = 0
 
-        files.forEach((file, idx) => {
+        photoFiles.forEach((file, idx) => {
           const h = hashes[idx]
           if (existingSet.has(h) || seenInBatch.has(h)) {
             skippedDuplicates++
           } else {
             seenInBatch.add(h)
-            toProcess.push({ file, hash: h })
+            toProcessPhotos.push({ file, hash: h })
           }
         })
 
-        if (toProcess.length === 0) {
+        if (toProcessPhotos.length === 0 && videoFiles.length === 0) {
           setActiveBatch({
             id: batchId,
             phase: 'done',
@@ -184,6 +296,8 @@ export default function UploadManagerProvider({ children }: { children: React.Re
             completed: 0,
             skippedDuplicates,
             failed: 0,
+            photoCount: initialPhotoCount,
+            videoCount: initialVideoCount,
             error: null,
             createdPostId: null,
             createdMediaIds: [],
@@ -191,9 +305,9 @@ export default function UploadManagerProvider({ children }: { children: React.Re
           return
         }
 
-        // 2. Resize SEQUENTIALLY (1 photo at a time) so iOS Safari never OOMs <canvas>
+        // 2. Resize photos SEQUENTIALLY (1 photo at a time) so iOS Safari never OOMs <canvas>
         const prepared: PreparedPhoto[] = []
-        for (const entry of toProcess) {
+        for (const entry of toProcessPhotos) {
           prepared.push(
             await preparePhotoForUpload(entry.file, {
               originalQuality: useOriginal,
@@ -202,39 +316,43 @@ export default function UploadManagerProvider({ children }: { children: React.Re
           )
         }
 
+        const totalToUpload = prepared.length + videoFiles.length
         setActiveBatch((prev) =>
           prev
             ? {
                 ...prev,
                 phase: 'uploading',
-                total: prepared.length,
+                total: totalToUpload,
                 skippedDuplicates,
               }
             : null
         )
 
-        // 3. Upload up to 4 blobs in parallel to R2 with retry
+        // 3. Upload photos (4-at-a-time to R2) and videos (resumable UpChunk to Mux)
         interface UploadedRecord {
           mediaId: string
-          r2OriginalKey: string
+          kind: 'photo' | 'video'
+          r2OriginalKey?: string | null
           uploadTicket: string
+          muxAssetId?: string | null
+          muxPlaybackId?: string | null
           originalFilename: string
           mimeType: string
           fileSizeBytes: number
-          contentHash: string
+          contentHash?: string | null
           takenAt: string | null
           width: number | null
           height: number | null
           wasShrunk: boolean
         }
 
-        const uploaded: Array<UploadedRecord | null> = new Array(prepared.length).fill(null)
+        const uploaded: Array<UploadedRecord | null> = new Array(totalToUpload).fill(null)
         let cursor = 0
         let completed = 0
         let failed = 0
         let lastFailureMessage: string | null = null
 
-        const worker = async () => {
+        const photoWorker = async () => {
           while (true) {
             const index = cursor++
             if (index >= prepared.length) break
@@ -263,6 +381,7 @@ export default function UploadManagerProvider({ children }: { children: React.Re
               await putWithRetry(uploadUrl, item.blob, item.mimeType)
               uploaded[index] = {
                 mediaId,
+                kind: 'photo',
                 r2OriginalKey: r2Key,
                 uploadTicket,
                 originalFilename: item.filename,
@@ -287,8 +406,41 @@ export default function UploadManagerProvider({ children }: { children: React.Re
           }
         }
 
-        const concurrency = Math.min(4, prepared.length)
-        await Promise.all(Array.from({ length: concurrency }, () => worker()))
+        if (prepared.length > 0) {
+          const concurrency = Math.min(4, prepared.length)
+          await Promise.all(Array.from({ length: concurrency }, () => photoWorker()))
+        }
+
+        // Upload original videos to R2 via resumable multipart chunks, then Mux pulls from R2
+        for (let vIdx = 0; vIdx < videoFiles.length; vIdx++) {
+          const file = videoFiles[vIdx]
+          try {
+            const { mediaId, r2Key, uploadTicket, muxAssetId, muxPlaybackId } =
+              await uploadVideoToR2Multipart(file)
+            uploaded[prepared.length + vIdx] = {
+              mediaId,
+              kind: 'video',
+              r2OriginalKey: r2Key,
+              uploadTicket,
+              muxAssetId,
+              muxPlaybackId,
+              originalFilename: file.name,
+              mimeType: file.type || 'video/mp4',
+              fileSizeBytes: file.size,
+              takenAt: file.lastModified ? new Date(file.lastModified).toISOString() : null,
+              width: null,
+              height: null,
+              wasShrunk: false,
+            }
+            completed++
+          } catch (err) {
+            failed++
+            if (err instanceof Error && err.message) {
+              lastFailureMessage = err.message
+            }
+          }
+          setActiveBatch((prev) => (prev ? { ...prev, completed, failed } : null))
+        }
 
         const successful = uploaded.filter((u): u is UploadedRecord => u !== null)
         if (successful.length === 0) {
@@ -326,10 +478,12 @@ export default function UploadManagerProvider({ children }: { children: React.Re
         setActiveBatch({
           id: batchId,
           phase: 'done',
-          total: prepared.length,
+          total: totalToUpload,
           completed: successful.length,
           skippedDuplicates,
           failed,
+          photoCount: successful.filter((u) => u.kind === 'photo').length,
+          videoCount: successful.filter((u) => u.kind === 'video').length,
           error: failed > 0 ? lastFailureMessage : null,
           createdPostId: postData.postId,
           createdMediaIds: postData.mediaIds,
@@ -380,6 +534,15 @@ function FloatingUploadBanner({
     batch.total > 0 ? Math.min(100, Math.round((batch.completed / batch.total) * 100)) : 0
 
   const hasPartialFailure = batch.phase === 'done' && batch.failed > 0
+  const unitNoun = (count: number) => {
+    if (batch.videoCount > 0 && batch.photoCount === 0) {
+      return count === 1 ? 'video' : 'videos'
+    }
+    if (batch.photoCount > 0 && batch.videoCount === 0) {
+      return count === 1 ? 'photo' : 'photos'
+    }
+    return count === 1 ? 'item' : 'items'
+  }
 
   return (
     <div
@@ -390,15 +553,15 @@ function FloatingUploadBanner({
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <p className="font-sans text-sm font-medium text-black">
-            {batch.phase === 'preparing' && `Preparing ${batch.total} photo${batch.total === 1 ? '' : 's'}...`}
+            {batch.phase === 'preparing' && `Preparing ${batch.total} ${unitNoun(batch.total)}...`}
             {batch.phase === 'uploading' &&
               `Uploading ${batch.completed} of ${batch.total}...${batch.failed > 0 ? ` (${batch.failed} failed)` : ''}`}
             {batch.phase === 'saving' && 'Posting to feed...'}
             {batch.phase === 'done' &&
               (batch.completed > 0
                 ? hasPartialFailure
-                  ? `Posted ${batch.completed} of ${batch.total} photo${batch.total === 1 ? '' : 's'} (${batch.failed} failed)`
-                  : `Posted ${batch.completed} photo${batch.completed === 1 ? '' : 's'}${batch.skippedDuplicates > 0 ? ` (${batch.skippedDuplicates} duplicate${batch.skippedDuplicates === 1 ? '' : 's'} skipped)` : ''}`
+                  ? `Posted ${batch.completed} of ${batch.total} ${unitNoun(batch.total)} (${batch.failed} failed)`
+                  : `Posted ${batch.completed} ${unitNoun(batch.completed)}${batch.skippedDuplicates > 0 ? ` (${batch.skippedDuplicates} duplicate${batch.skippedDuplicates === 1 ? '' : 's'} skipped)` : ''}`
                 : `Skipped ${batch.skippedDuplicates} already-uploaded photo${batch.skippedDuplicates === 1 ? '' : 's'}`)}
             {batch.phase === 'error' && 'Upload interrupted'}
           </p>
