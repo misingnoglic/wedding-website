@@ -261,6 +261,7 @@ export default function RecommendationsClient({
         map.flyTo({
           center: [rec.lng, rec.lat],
           zoom: Math.max(map.getZoom(), 15),
+          padding: { top: 110, bottom: 260, left: 20, right: 20 },
           duration: 650,
         });
         const card = cardRefs.current.get(rec.id);
@@ -322,6 +323,7 @@ export default function RecommendationsClient({
       map.flyTo({
         center: [rec.lng, rec.lat],
         zoom: 15.5,
+        padding: { top: 110, bottom: 260, left: 20, right: 20 },
         duration: 750,
       });
     }
@@ -587,7 +589,7 @@ export default function RecommendationsClient({
             className={`relative w-full flex-1 min-h-0 bg-[#D7E1D8] overflow-hidden ${mobileView === "map" ? "block" : "hidden lg:block"
               }`}
           >
-            <div className="absolute inset-0">
+            <div className="absolute inset-0 z-0 isolate">
               <div ref={mapContainerRef} style={{ width: "100%", height: "100%" }} />
             </div>
 
