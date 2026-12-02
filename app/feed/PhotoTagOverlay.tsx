@@ -86,7 +86,11 @@ export default function PhotoTagOverlay({
               }
               streamType="on-demand"
               playsInline
-              className="w-full max-h-[68vh]"
+              style={{
+                width: '100%',
+                height: 'min(68vh, 38rem)',
+                '--media-object-fit': 'contain',
+              }}
             />
           ) : (
             <div className="py-24 px-4 flex flex-col items-center justify-center gap-3 text-center text-zinc-300 font-karla text-sm">
