@@ -35,10 +35,13 @@ function base64url(input: Buffer | string): string {
 }
 
 // Sign a short-lived RS256 Mux playback JWT (video or thumbnail) using Node's native crypto.
+// Extra claims (e.g. `{ width: 640 }` for signed thumbnails) must live inside the JWT payload
+// because Mux rejects extra query params next to `?token=`.
 export function signMuxToken(
   playbackId: string,
   audience: 'v' | 't' = 'v',
-  expiresInSeconds = 60 * 60 * 6
+  expiresInSeconds = 60 * 60 * 6,
+  extraClaims?: Record<string, string | number | boolean>
 ): string | null {
   const keyId = process.env.MUX_SIGNING_KEY_ID
   const rawPrivateKey = process.env.MUX_SIGNING_PRIVATE_KEY
@@ -47,6 +50,7 @@ export function signMuxToken(
   const header = base64url(JSON.stringify({ alg: 'RS256', typ: 'JWT', kid: keyId }))
   const payload = base64url(
     JSON.stringify({
+      ...(extraClaims ?? {}),
       sub: playbackId,
       aud: audience,
       exp: Math.floor(Date.now() / 1000) + expiresInSeconds,
@@ -57,6 +61,16 @@ export function signMuxToken(
   const privateKey = decodeSigningPrivateKey(rawPrivateKey)
   const signature = crypto.sign('RSA-SHA256', Buffer.from(signingInput), privateKey)
   return `${signingInput}.${base64url(signature)}`
+}
+
+export async function deleteMuxAsset(assetId: string): Promise<void> {
+  if (!process.env.MUX_TOKEN_ID || !process.env.MUX_TOKEN_SECRET) return
+  try {
+    const mux = getMuxClient()
+    await mux.video.assets.delete(assetId)
+  } catch (err) {
+    console.warn(`Failed to delete Mux asset ${assetId}:`, err)
+  }
 }
 
 // Have Mux pull the original video directly from a signed R2 GET URL so the true
@@ -100,6 +114,12 @@ export function verifyMuxWebhookSignature(rawBody: string, sigHeader: string | n
   const timestamp = parts.t
   const v1 = parts.v1
   if (!timestamp || !v1) return false
+
+  // Reject replayed webhooks older than 5 minutes
+  const tsSec = Number(timestamp)
+  if (!Number.isFinite(tsSec) || Math.abs(Math.floor(Date.now() / 1000) - tsSec) > 300) {
+    return false
+  }
 
   const expected = crypto
     .createHmac('sha256', secret)
