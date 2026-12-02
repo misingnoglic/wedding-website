@@ -20,7 +20,12 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: 'Invalid signature' }, { status: 401 })
   }
 
-  const event = JSON.parse(rawBody) as MuxWebhookPayload
+  let event: MuxWebhookPayload
+  try {
+    event = JSON.parse(rawBody) as MuxWebhookPayload
+  } catch {
+    return NextResponse.json({ error: 'Malformed JSON' }, { status: 400 })
+  }
   const type = event.type || ''
   const data = event.data
 
@@ -36,7 +41,7 @@ export async function POST(req: Request) {
         ? { OR: [{ muxAssetId: data.id }, { id: data.passthrough }] }
         : { muxAssetId: data.id }
 
-      await db.media.updateMany({
+      const updated = await db.media.updateMany({
         where,
         data: {
           muxAssetId: data.id,
@@ -47,14 +52,21 @@ export async function POST(req: Request) {
           height: videoTrack?.max_height ?? null,
         },
       })
+      if (updated.count === 0) {
+        // Post creation hasn't committed the Media row yet; return 503 so Mux retries with backoff
+        return NextResponse.json({ error: 'Media row not created yet; retry' }, { status: 503 })
+      }
     } else if (type === 'video.asset.errored' && data.id) {
       const where = data.passthrough
         ? { OR: [{ muxAssetId: data.id }, { id: data.passthrough }] }
         : { muxAssetId: data.id }
-      await db.media.updateMany({
+      const updated = await db.media.updateMany({
         where,
         data: { muxStatus: 'errored' },
       })
+      if (updated.count === 0) {
+        return NextResponse.json({ error: 'Media row not created yet; retry' }, { status: 503 })
+      }
     }
   } catch (error) {
     console.error('Mux webhook error:', error)
