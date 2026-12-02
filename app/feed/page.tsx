@@ -49,7 +49,7 @@ export default async function FeedPage() {
       <div className="text-center mb-8">
         <h1 className="text-5xl md:text-7xl font-script mb-2">Photo Feed</h1>
         <p className="text-zinc-500 font-karla text-sm md:text-base">
-          Share your favorite moments from Cabo — private to invited guests.
+          Private photo feed, guests only
         </p>
       </div>
 
