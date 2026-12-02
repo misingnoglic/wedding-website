@@ -7,6 +7,7 @@ import { eventLabel, WEDDING_EVENTS } from '@/lib/feedEvents'
 import { useUploadManager } from '@/app/components/UploadManagerProvider'
 import WhosInThisPanel from './WhosInThisPanel'
 import PhotoTagOverlay from './PhotoTagOverlay'
+import FeedFiltersBar, { EMPTY_FILTERS, type FeedFilters } from './FeedFiltersBar'
 
 interface PartyGuest {
   id: string
@@ -68,6 +69,8 @@ export default function FeedClient({
   const [posts, setPosts] = useState<FeedPostItem[]>(initialPosts)
   const [nextCursor, setNextCursor] = useState<string | null>(initialNextCursor)
   const [loadingMore, setLoadingMore] = useState(false)
+  const [filters, setFilters] = useState<FeedFilters>(EMPTY_FILTERS)
+  const [filtering, setFiltering] = useState(false)
   const [viewMode, setViewMode] = useState<'feed' | 'grid'>('feed')
   const [activeGuestId, setActiveGuestId] = useState<string | null>(initialActiveGuestId)
   const [showGuestSwitcher, setShowGuestSwitcher] = useState(false)
@@ -300,11 +303,39 @@ export default function FeedClient({
     }
   }
 
+  function buildFilterQuery(f: FeedFilters, cursor?: string | null): string {
+    const qs = new URLSearchParams()
+    if (f.event && f.event !== 'ALL') qs.set('event', f.event)
+    if (f.kind !== 'all') qs.set('kind', f.kind)
+    if (f.source !== 'all') qs.set('source', f.source)
+    if (f.takenByGuestId) qs.set('takenBy', f.takenByGuestId)
+    if (f.taggedGuestIds.length > 0) qs.set('tagged', f.taggedGuestIds.join(','))
+    if (cursor) qs.set('cursor', cursor)
+    return qs.toString()
+  }
+
+  async function handleFilterChange(next: FeedFilters) {
+    setFilters(next)
+    setFiltering(true)
+    try {
+      const qs = buildFilterQuery(next)
+      const res = await fetch(`/api/feed/posts${qs ? `?${qs}` : ''}`)
+      if (res.ok) {
+        const data = (await res.json()) as { posts: FeedPostItem[]; nextCursor: string | null }
+        setPosts(data.posts)
+        setNextCursor(data.nextCursor)
+      }
+    } finally {
+      setFiltering(false)
+    }
+  }
+
   async function handleLoadMore() {
     if (!nextCursor || loadingMore) return
     setLoadingMore(true)
     try {
-      const res = await fetch(`/api/feed/posts?cursor=${encodeURIComponent(nextCursor)}`)
+      const qs = buildFilterQuery(filters, nextCursor)
+      const res = await fetch(`/api/feed/posts?${qs}`)
       if (res.ok) {
         const data = (await res.json()) as { posts: FeedPostItem[]; nextCursor: string | null }
         setPosts((prev) => {
@@ -707,6 +738,18 @@ export default function FeedClient({
           guestDirectory={guestDirectory}
           onDismiss={() => setRecentUploadMediaIds([])}
         />
+      )}
+
+      {/* Filters & Photos of me */}
+      <FeedFiltersBar
+        filters={filters}
+        onChange={handleFilterChange}
+        activeGuestId={activeGuest?.id ?? null}
+        guestDirectory={guestDirectory}
+      />
+
+      {filtering && (
+        <p className="text-center font-karla text-xs text-zinc-400">Updating feed...</p>
       )}
 
       {/* Pinned posts row (up to 3) */}

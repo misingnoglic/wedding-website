@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import type { GuestDirectoryItem } from '@/lib/feedData'
+import FaceCropThumb from '@/app/components/FaceCropThumb'
 
 interface QuestionItem {
   faceId: string
@@ -133,8 +134,6 @@ export default function WhosInThisPanel({
           </p>
           <div className="space-y-2.5">
             {remainingQuestions.map((q) => {
-              const cx = Math.min(100, Math.max(0, (q.boxX + q.boxW / 2) * 100))
-              const cy = Math.min(100, Math.max(0, (q.boxY + q.boxH / 2) * 100))
               const query = (searchByFace[q.faceId] ?? '').toLowerCase().trim()
               const matches = query
                 ? guestDirectory.filter((g) => g.name.toLowerCase().includes(query)).slice(0, 5)
@@ -145,15 +144,14 @@ export default function WhosInThisPanel({
                   key={q.faceId}
                   className="flex items-center gap-3 p-3 rounded-xl bg-zinc-50 border border-zinc-200/70"
                 >
-                  {q.photoUrl && (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img
-                      src={q.photoUrl}
-                      alt=""
-                      className="w-14 h-14 rounded-xl object-cover shrink-0 bg-zinc-200"
-                      style={{ objectPosition: `${cx}% ${cy}%` }}
-                    />
-                  )}
+                  <FaceCropThumb
+                    photoUrl={q.photoUrl}
+                    boxX={q.boxX}
+                    boxY={q.boxY}
+                    boxW={q.boxW}
+                    boxH={q.boxH}
+                    className="w-16 h-16 rounded-xl"
+                  />
                   <div className="flex-1 min-w-0 space-y-1.5">
                     {q.suggestedGuestId && q.suggestedGuestName ? (
                       <>

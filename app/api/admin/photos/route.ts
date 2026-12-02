@@ -379,6 +379,48 @@ export async function POST(req: Request) {
       return NextResponse.json({ ok: true, queued: items.length })
     }
 
+    case 'pro_import': {
+      const photographerCredit = String(body?.photographerCredit || 'Wedding Photographer').trim()
+      const event = String(body?.event || 'WEDDING')
+      const caption = typeof body?.caption === 'string' && body.caption.trim() ? body.caption.trim() : null
+      const items = Array.isArray(body?.items)
+        ? (body.items as Array<{ mediaId: string; r2OriginalKey: string; filename?: string }>)
+        : []
+      if (items.length === 0) {
+        return NextResponse.json({ error: 'No photos to import' }, { status: 400 })
+      }
+      const adminGuest = await db.guest.findFirst({
+        where: { family: { isAdmin: true } },
+        select: { id: true },
+        orderBy: { createdAt: 'asc' },
+      })
+      if (!adminGuest) {
+        return NextResponse.json({ error: 'No admin guest record found' }, { status: 400 })
+      }
+      const post = await db.post.create({
+        data: {
+          postedByGuestId: adminGuest.id,
+          caption,
+          event,
+          isProfessional: true,
+          photographerCredit,
+          media: {
+            create: items.map((item, idx) => ({
+              id: item.mediaId,
+              kind: 'photo',
+              r2OriginalKey: item.r2OriginalKey,
+              originalFilename: item.filename ?? null,
+              faceStatus: 'waiting',
+              sortOrder: idx,
+            })),
+          },
+        },
+        select: { id: true, media: { select: { id: true } } },
+      })
+      await enqueueFaceJobs(post.media.map((m) => m.id))
+      return NextResponse.json({ ok: true, postId: post.id, queued: post.media.length })
+    }
+
     default:
       return NextResponse.json({ error: 'Unknown action' }, { status: 400 })
   }
