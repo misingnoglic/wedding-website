@@ -15,6 +15,8 @@ import {
   normalizeHotelName,
   splitDietary,
   TITLE_OPTIONS,
+  typedFlightNumbers,
+  type FlightNumberField,
 } from '@/lib/guestFields'
 import FlightStatus, { useFlightLookups } from './FlightStatus'
 
@@ -169,7 +171,7 @@ export default function RsvpForm({ family, flights: savedFlights }: { family: Fa
   // A flight number as it's typed. It's saved when the guest leaves the field, so half-typed numbers
   // never reach the airline lookups
   const [flightDrafts, setFlightDrafts] = useState<Record<string, string | undefined>>({})
-  const flightNumberInput = (guestId: string, field: 'arrivalFlightNumber' | 'departureFlightNumber', placeholder: string) => {
+  const flightNumberInput = (guestId: string, field: FlightNumberField, placeholder: string) => {
     const key = `${field}_${guestId}`
     return (
       <>
@@ -195,9 +197,21 @@ export default function RsvpForm({ family, flights: savedFlights }: { family: Fa
     )
   }
 
+  const clearFlightDrafts = (guestIds: string[]) =>
+    setFlightDrafts(prev => ({ ...prev, ...Object.fromEntries(guestIds.flatMap(id => [[`arrivalFlightNumber_${id}`, undefined], [`departureFlightNumber_${id}`, undefined]])) }))
+
   const handleSubmit = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault()
+    if (timeoutRef.current) clearTimeout(timeoutRef.current)
     const formData = new FormData(e.currentTarget)
+    // Saving (Enter or the button, not an autosave) takes the numbers being typed along
+    if ((e.nativeEvent as SubmitEvent).submitter) {
+      typedFlightNumbers(flightDrafts, family.guests.map(g => g.id)).forEach(({ guestId, field, value }) => {
+        formData.set(`${field}_${guestId}`, value)
+        setTravelField(guestId, field, value)
+      })
+      setFlightDrafts({})
+    }
     for (const [key, value] of formData.entries()) {
       if (typeof value === 'string' && checkSqlInjection(value)) {
         recordSqlInjectionEasterEgg(value, key).catch(() => { })
@@ -243,6 +257,7 @@ export default function RsvpForm({ family, flights: savedFlights }: { family: Fa
       })
     }
 
+    clearFlightDrafts([guestId])
     handleAutoSave()
   }
 
@@ -283,6 +298,7 @@ export default function RsvpForm({ family, flights: savedFlights }: { family: Fa
       return next
     })
 
+    clearFlightDrafts([sourceGuestId, ...targetGuestIds])
     handleAutoSave()
   }
 

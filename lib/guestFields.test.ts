@@ -14,6 +14,7 @@ import {
   normalizeTitle,
   parseRsvpAnswer,
   splitDietary,
+  typedFlightNumbers,
 } from './guestFields'
 
 test('parseRsvpAnswer', () => {
@@ -100,4 +101,13 @@ test('splitDietary and joinDietary round-trip', () => {
 test('normalizeSongRequests strips wrapping quotes', () => {
   assert.equal(normalizeSongRequests('"September"'), 'September')
   assert.equal(normalizeSongRequests('  '), null)
+})
+
+test('typedFlightNumbers: the drafts of the given guests, normalized, with a cleared field as empty', () => {
+  const drafts = { arrivalFlightNumber_amy: 'dl595', departureFlightNumber_amy: undefined, departureFlightNumber_ben: ' ', arrivalFlightNumber_cleo: 'AS 1326' }
+  assert.deepEqual(typedFlightNumbers(drafts, ['amy', 'ben']), [
+    { guestId: 'amy', field: 'arrivalFlightNumber', value: 'DL 595' },
+    { guestId: 'ben', field: 'departureFlightNumber', value: '' },
+  ])
+  assert.deepEqual(typedFlightNumbers({}, ['amy']), [])
 })
