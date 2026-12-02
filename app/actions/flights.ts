@@ -113,6 +113,7 @@ export async function reportFlightTimes(flightId: string, input: ReportTimesInpu
   if (!flight || !guests.length) return { error: 'That flight is no longer on your RSVP.' }
   if (flight.adminDepartTime || flight.adminArriveTime) {
     revalidatePath('/itinerary')
+    revalidatePath('/rsvp')
     return { error: "The hosts have already confirmed this flight's times." }
   }
 
