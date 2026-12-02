@@ -319,10 +319,16 @@ export function flightFields(g: GuestFlightFields): GuestFlightFields {
   }
 }
 
+/** Whether a guest has entered both flights, each with a number and a date, so they can be copied */
+export function hasBothFlights(guest: GuestFlightFields) {
+  const targets = flightTargets(guest)
+  return !!(targets.ARRIVAL && targets.DEPARTURE)
+}
+
 /** The guests with both flights entered, minus any with the same flights as one before them */
 export function flightCopySources<G extends GuestFlightFields>(guests: G[]) {
   const key = (g: G) => JSON.stringify(flightFields(g))
-  const sources = guests.filter((g) => normalizeFlightNumber(g.arrivalFlightNumber) && normalizeFlightNumber(g.departureFlightNumber))
+  const sources = guests.filter(hasBothFlights)
   return sources.filter((g, i) => sources.findIndex((o) => key(o) === key(g)) === i)
 }
 
