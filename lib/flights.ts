@@ -294,3 +294,15 @@ export function airlineChanges(before: AirlineFields, after: AirlineFields): str
   )
   return changes.length ? changes.join(', ') : null
 }
+
+// --- Itinerary -----------------------------------------------------------------------------------
+
+/** The guests who haven't entered an arrival or a departure flight number */
+export const missingFlights = <G extends Pick<GuestFlightFields, 'arrivalFlightNumber' | 'departureFlightNumber'>>(guests: G[]) =>
+  guests.filter((g) => !g.arrivalFlightNumber?.trim() || !g.departureFlightNumber?.trim())
+
+/** The itinerary's ask for missing flights: for everyone on it, or for some of them by first name */
+export const addFlightsPrompt = (firstNames: string[], everyone: boolean) =>
+  everyone
+    ? "Add your flights and they'll show up here."
+    : `Add flights for ${new Intl.ListFormat('en').format(firstNames)} and they'll show up here.`

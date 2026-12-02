@@ -1,11 +1,13 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  addFlightsPrompt,
   airlineChanges,
   attentionReasons,
   BoardFlight,
   conflictingReports,
   flightLinksStale,
+  missingFlights,
   flightTargets,
   FlightRecord,
   originUtcOffset,
@@ -283,4 +285,18 @@ test('airlineChanges', () => {
     airlineChanges({ ...found, apiStatus: 'PENDING', apiDepartTime: null, apiArriveTime: null }, found),
     'status PENDING → FOUND, departure time none → 08:50, arrival time none → 10:53'
   )
+})
+
+test('missingFlights: anyone without an arrival or a departure number', () => {
+  const guest = (name: string, arrivalFlightNumber: string | null, departureFlightNumber: string | null) => ({ name, arrivalFlightNumber, departureFlightNumber })
+  const family = [guest('Amy', 'DL 595', 'DL 1848'), guest('Ben', 'DL 595', null), guest('Cleo', null, null), guest('Dan', ' ', 'AS 1343')]
+  assert.deepEqual(missingFlights(family).map((g) => g.name), ['Ben', 'Cleo', 'Dan'])
+  assert.deepEqual(missingFlights([family[0]]), [])
+})
+
+test('addFlightsPrompt names who is missing unless it is everyone', () => {
+  assert.equal(addFlightsPrompt(['Cleo', 'Ben'], true), "Add your flights and they'll show up here.")
+  assert.equal(addFlightsPrompt(['Cleo'], false), "Add flights for Cleo and they'll show up here.")
+  assert.equal(addFlightsPrompt(['Cleo', 'Ben'], false), "Add flights for Cleo and Ben and they'll show up here.")
+  assert.equal(addFlightsPrompt(['Cleo', 'Ben', 'Dan'], false), "Add flights for Cleo, Ben, and Dan and they'll show up here.")
 })

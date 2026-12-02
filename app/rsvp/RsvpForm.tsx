@@ -671,7 +671,7 @@ export default function RsvpForm({ family, flights: savedFlights }: { family: Fa
                     </div>
 
                     {/* Travel Info */}
-                    <div className="col-span-1 md:col-span-2 pt-4 border-t border-zinc-100 animate-in fade-in slide-in-from-top-2 duration-300">
+                    <div id={`travel-${guest.id}`} className="col-span-1 md:col-span-2 scroll-mt-24 pt-4 border-t border-zinc-100 animate-in fade-in slide-in-from-top-2 duration-300">
                       <div className="flex flex-col mb-4">
                         <div className="flex justify-between items-center mb-4">
                           <h4 className="text-sm font-sans uppercase tracking-wider text-zinc-500">Travel & Accommodation Info</h4>

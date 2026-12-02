@@ -3,6 +3,7 @@ import { getOptionalAuthenticatedFamily } from '@/lib/auth'
 import { db } from '@/lib/db'
 import { loadFamilyFlights } from '@/lib/flightData'
 import { flightEvents } from '@/lib/flightEvents'
+import { addFlightsPrompt, missingFlights } from '@/lib/flights'
 import {
     buildAdminItinerary,
     buildItinerary,
@@ -77,6 +78,9 @@ export default async function Itinerary({ searchParams }: { searchParams: Promis
         : []
 
     const people = viewer ? itineraryPeople(entries, viewer, groupMembers) : []
+    const firstName = (name: string) => name.split(' ')[0] || name
+    // The family's own people on the schedule without flights (not in the admin's "view as")
+    const missing = family && !isAdmin ? missingFlights(family.guests.filter((g) => people.some((p) => p.id === g.id))) : []
     let content
     if (isAdmin && !previewing) {
         const guestNames = new Map(
@@ -92,7 +96,7 @@ export default async function Itinerary({ searchParams }: { searchParams: Promis
                 events={buildItinerary(entries, viewer, groupMembers, flights)}
                 people={people.map((g) => ({
                     id: g.id,
-                    name: g.name.split(' ')[0] || g.name,
+                    name: firstName(g.name),
                 }))}
                 nowOverride={nowOverride}
                 readOnly={previewing}
@@ -130,6 +134,18 @@ export default async function Itinerary({ searchParams }: { searchParams: Promis
                         Log in to see personalized details, like exact times and where to meet.
                     </p>
                     <LoginForm redirectUrl="/itinerary" title="Your Itinerary" subtitle="Enter your password to see your schedule." />
+                </div>
+            )}
+
+            {missing.length > 0 && (
+                <div className="w-full max-w-2xl mb-10 p-4 rounded-sm border border-zinc-200 bg-zinc-50 text-left font-karla text-sm text-zinc-600 flex flex-col sm:flex-row sm:items-center gap-3 justify-between">
+                    <span>{addFlightsPrompt(missing.map((g) => firstName(g.name)), missing.length === people.length)}</span>
+                    <Link
+                        href={`/rsvp#travel-${missing[0].id}`}
+                        className="self-start sm:self-auto shrink-0 px-3 py-1.5 rounded-sm bg-black text-white text-xs font-sans uppercase tracking-wider hover:bg-sage transition-colors"
+                    >
+                        Add flights
+                    </Link>
                 </div>
             )}
 
