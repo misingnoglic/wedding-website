@@ -142,6 +142,36 @@ export default function FeedClient({
     }
   }, [preparingVideoKey])
 
+  // Refresh a post's faces/tags when opening the lightbox on a freshly uploaded photo
+  // whose client state still has faces: [] from before background face detection finished.
+  const lightboxPostId = lightbox?.post.id ?? null
+  const lightboxNeedsFaces = Boolean(
+    lightbox?.post.media.some((m) => m.kind !== 'video' && m.faces.length === 0)
+  )
+  useEffect(() => {
+    if (!lightboxPostId || !lightboxNeedsFaces) return
+    let cancelled = false
+
+    async function refreshLightboxPost() {
+      try {
+        const res = await fetch(`/api/feed/posts?postId=${encodeURIComponent(lightboxPostId!)}`, {
+          cache: 'no-store',
+        })
+        if (!res.ok || cancelled) return
+        const data = (await res.json()) as { posts?: FeedPostItem[] }
+        const fresh = data.posts?.[0]
+        if (!fresh || cancelled) return
+        setPosts((prev) => prev.map((p) => (p.id === fresh.id ? fresh : p)))
+        setLightbox((prev) => (prev && prev.post.id === fresh.id ? { ...prev, post: fresh } : prev))
+      } catch {}
+    }
+
+    refreshLightboxPost()
+    return () => {
+      cancelled = true
+    }
+  }, [lightboxPostId, lightboxNeedsFaces])
+
   const activeGuest = partyGuests.find((g) => g.id === activeGuestId) ?? partyGuests[0] ?? null
   const needsGuestChoice = partyGuests.length > 1 && !activeGuestId
   const uploadingDraftCount = draftItems.filter(

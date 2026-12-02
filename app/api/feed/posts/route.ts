@@ -14,6 +14,7 @@ export async function GET(req: Request) {
   }
 
   const { searchParams } = new URL(req.url)
+  const postId = searchParams.get('postId')
   const event = searchParams.get('event')
   const kindParam = searchParams.get('kind')
   const sourceParam = searchParams.get('source')
@@ -33,6 +34,7 @@ export async function GET(req: Request) {
     viewerFamilyId: session.family.id,
     viewerGuestId: session.guestId ?? session.family.guests[0]?.id ?? null,
     viewerIsAdmin: session.family.isAdmin,
+    postId,
     event,
     kind: kindParam === 'photo' || kindParam === 'video' ? kindParam : null,
     source: sourceParam === 'guest' || sourceParam === 'professional' ? sourceParam : null,
