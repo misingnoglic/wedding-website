@@ -29,11 +29,20 @@ export function useFlightLookups(fromPage: RsvpFlight[]) {
   useEffect(() => {
     if (!key) return
     const started = Date.now()
+    let cancelled = false
     const id = setInterval(async () => {
-      if (Date.now() - started >= GIVE_UP_MS) setGaveUp((ids) => [...ids, ...key.split(' ')])
-      else setFlights(await getRsvpFlights())
+      if (Date.now() - started >= GIVE_UP_MS) return setGaveUp((ids) => [...ids, ...key.split(' ')])
+      try {
+        const latest = await getRsvpFlights()
+        if (!cancelled) setFlights(latest)
+      } catch {
+        // The next poll tries again
+      }
     }, POLL_MS)
-    return () => clearInterval(id)
+    return () => {
+      cancelled = true
+      clearInterval(id)
+    }
   }, [key])
 
   return { flights, waiting }
