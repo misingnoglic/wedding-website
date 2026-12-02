@@ -27,7 +27,6 @@ export default function RecommendationsClient({
 }) {
   const [selectedArea, setSelectedArea] = useState<AreaId>("all");
   const [selectedCategory, setSelectedCategory] = useState<CategoryId | "all">("all");
-  const [searchQuery, setSearchQuery] = useState("");
   const [activeId, setActiveId] = useState<string | null>(null);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [mobileView, setMobileView] = useState<"map" | "list">("map");
@@ -40,25 +39,18 @@ export default function RecommendationsClient({
 
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
-  const markersRef = useRef<Map<string, { marker: maplibregl.Marker; btn: HTMLButtonElement; wrapper: HTMLDivElement }>>(
-    new Map()
-  );
+  const markersRef = useRef<
+    Map<string, { marker: maplibregl.Marker; btn: HTMLButtonElement; wrapper: HTMLDivElement }>
+  >(new Map());
   const cardRefs = useRef<Map<string, HTMLDivElement>>(new Map());
 
   const filtered = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
     return recommendations.filter((rec) => {
       if (selectedArea !== "all" && rec.area !== selectedArea) return false;
       if (selectedCategory !== "all" && rec.category !== selectedCategory) return false;
-      if (q) {
-        const haystack = [rec.name, rec.neighborhood, rec.note ?? "", ...rec.tags]
-          .join(" ")
-          .toLowerCase();
-        if (!haystack.includes(q)) return false;
-      }
       return true;
     });
-  }, [recommendations, selectedArea, selectedCategory, searchQuery]);
+  }, [recommendations, selectedArea, selectedCategory]);
 
   const activePlace: RecommendationItem | null = useMemo(
     () => recommendations.find((r) => r.id === activeId) ?? null,
@@ -76,7 +68,7 @@ export default function RecommendationsClient({
     return counts;
   }, [recommendations, selectedArea]);
 
-  // Fit map bounds to a set of recommendations (optionally including The Cape)
+  // Fit map bounds to a set of recommendations (with top padding for floating map controls)
   const fitMapToPlaces = (places: RecommendationItem[], includeCape = false) => {
     const map = mapRef.current;
     if (!map) return;
@@ -94,13 +86,13 @@ export default function RecommendationsClient({
     const bounds = new maplibregl.LngLatBounds(coords[0], coords[0]);
     for (const c of coords) bounds.extend(c);
     map.fitBounds(bounds, {
-      padding: { top: 70, bottom: 130, left: 56, right: 56 },
+      padding: { top: 118, bottom: 96, left: 48, right: 56 },
       maxZoom: 15.5,
       duration: 800,
     });
   };
 
-  // Initialize MapLibre GL JS with custom Cabo Sand & Sage editorial style
+  // Initialize MapLibre GL JS with custom Sage & Ivory Stationery style
   useEffect(() => {
     const container = mapContainerRef.current;
     if (!container) return;
@@ -113,7 +105,6 @@ export default function RecommendationsClient({
       const style = await buildCaboWeddingMapStyle();
       if (cancelled || !mapContainerRef.current) return;
 
-      // Clear any leftover DOM children from a prior Strict Mode mount
       mapContainerRef.current.innerHTML = "";
 
       mapInstance = new maplibregl.Map({
@@ -130,8 +121,8 @@ export default function RecommendationsClient({
       });
       resizeObserver.observe(mapContainerRef.current);
 
-      mapInstance.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
-      mapInstance.addControl(new maplibregl.AttributionControl({ compact: true }), "bottom-right");
+      mapInstance.addControl(new maplibregl.NavigationControl({ showCompass: false }), "bottom-right");
+      mapInstance.addControl(new maplibregl.AttributionControl({ compact: true }), "bottom-left");
       mapInstance.on("click", () => setActiveId(null));
       mapInstance.on("error", (e) => {
         if (e?.error) console.error("MapLibre error:", e.error);
@@ -141,9 +132,18 @@ export default function RecommendationsClient({
         if (cancelled || !mapInstance) return;
         mapInstance.resize();
 
+        // Start compact attribution collapsed as an (i) button so it doesn't crowd zoom controls
+        const attribEl = mapInstance.getContainer().querySelector(".maplibregl-ctrl-attrib");
+        if (attribEl) {
+          attribEl.classList.remove("maplibregl-compact-show");
+          const toggleBtn = attribEl.querySelector(".maplibregl-ctrl-attrib-button");
+          if (toggleBtn) toggleBtn.setAttribute("aria-expanded", "false");
+        }
+
         // Add permanent anchor marker for The Cape
         const capeEl = document.createElement("div");
         capeEl.className = "group cursor-pointer select-none";
+        capeEl.style.zIndex = "25";
         capeEl.innerHTML = `
           <div style="
             display: inline-flex;
@@ -207,14 +207,11 @@ export default function RecommendationsClient({
     const map = mapRef.current;
     if (!map || !mapReady) return;
 
-    // Remove previous markers
     markersRef.current.forEach(({ marker }) => marker.remove());
     markersRef.current.clear();
 
     for (const rec of filtered) {
       const cat = CATEGORIES[rec.category];
-      // Outer wrapper is owned by MapLibre (position: absolute + transform: translate).
-      // Never override position or transform on wrapper!
       const wrapper = document.createElement("div");
 
       const btn = document.createElement("button");
@@ -255,7 +252,9 @@ export default function RecommendationsClient({
       }
 
       btn.addEventListener("mouseenter", () => setHoveredId(rec.id));
-      btn.addEventListener("mouseleave", () => setHoveredId((prev) => (prev === rec.id ? null : prev)));
+      btn.addEventListener("mouseleave", () =>
+        setHoveredId((prev) => (prev === rec.id ? null : prev))
+      );
       btn.addEventListener("click", (e) => {
         e.stopPropagation();
         setActiveId(rec.id);
@@ -328,398 +327,363 @@ export default function RecommendationsClient({
     }
   };
 
+  const renderAreaPills = (floating = false) => (
+    <div
+      className={`inline-flex rounded-full p-0.5 ${floating
+          ? "bg-white/92 backdrop-blur-md border border-zinc-200/90 shadow-md"
+          : "bg-zinc-100 shadow-inner"
+        }`}
+    >
+      {AREAS.map((area) => {
+        const active = selectedArea === area.id;
+        return (
+          <button
+            key={area.id}
+            type="button"
+            onClick={() => setSelectedArea(area.id)}
+            className={`px-3 py-1.5 rounded-full font-karla text-[11px] uppercase tracking-wider font-semibold transition-all duration-200 cursor-pointer whitespace-nowrap ${active ? "bg-black text-white shadow-sm" : "text-zinc-600 hover:text-black"
+              }`}
+          >
+            {area.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+
+  const renderCategoryPills = (floating = false) => (
+    <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5">
+      <button
+        type="button"
+        onClick={() => setSelectedCategory("all")}
+        className={`shrink-0 px-3 py-1.5 rounded-full text-xs font-karla font-semibold tracking-wide transition-all cursor-pointer border ${selectedCategory === "all"
+            ? "bg-sage text-white border-sage shadow-sm"
+            : floating
+              ? "bg-white/92 backdrop-blur-md text-zinc-700 border-zinc-200/90 shadow-sm hover:bg-white hover:text-black"
+              : "bg-white text-zinc-600 border-zinc-200 hover:border-zinc-400 hover:text-black"
+          }`}
+      >
+        All ({categoryCounts.all ?? 0})
+      </button>
+      {CATEGORY_ORDER.map((catId) => {
+        const cat = CATEGORIES[catId];
+        const count = categoryCounts[catId] ?? 0;
+        if (count === 0) return null;
+        const active = selectedCategory === catId;
+        return (
+          <button
+            key={catId}
+            type="button"
+            onClick={() => setSelectedCategory(active ? "all" : catId)}
+            className={`shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-karla font-semibold tracking-wide transition-all cursor-pointer border ${active
+                ? "bg-black text-white border-black shadow-sm"
+                : floating
+                  ? "bg-white/92 backdrop-blur-md text-zinc-700 border-zinc-200/90 shadow-sm hover:bg-white hover:text-black"
+                  : "bg-white text-zinc-600 border-zinc-200 hover:border-zinc-400 hover:text-black"
+              }`}
+          >
+            <span
+              className="w-2 h-2 rounded-full shrink-0"
+              style={{ backgroundColor: active ? "#9CA986" : cat.color }}
+            />
+            {cat.label}
+            <span className={active ? "text-zinc-300" : "text-zinc-400"}>{count}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+
   return (
     <>
       <ScrollPastHeader />
       <div className="w-full h-[100dvh] flex flex-col overflow-hidden">
-        {/* Compact Editorial Page Header */}
+        {/* Ultra-Compact Header Bar */}
         <section className="w-full shrink-0 bg-white border-b border-zinc-200/80">
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-3.5 pb-3 md:pt-5 md:pb-4">
-            <div className="flex flex-col md:flex-row md:items-end md:justify-between gap-2.5 md:gap-4">
-              <div className="text-center md:text-left">
-                <h1 className="text-4xl md:text-5xl font-script leading-none mb-1">
-                  Cabo Recommendations
-                </h1>
-                <p className="text-xs sm:text-sm font-karla text-zinc-500">
-                  Our favorite spots for tacos, sunset cocktails, long dinners &amp; beach-day essentials around Los Cabos.
-                </p>
-              </div>
-
-            {/* Area Quick-Jump Segmented Control */}
-            <div className="flex justify-center md:justify-end">
-              <div className="inline-flex bg-zinc-100 rounded-full p-1 shadow-inner">
-                {AREAS.map((area) => {
-                  const active = selectedArea === area.id;
-                  return (
-                    <button
-                      key={area.id}
-                      type="button"
-                      onClick={() => setSelectedArea(area.id)}
-                      className={`px-3.5 sm:px-4 py-1.5 rounded-full font-karla text-xs uppercase tracking-wider font-semibold transition-all duration-200 cursor-pointer ${
-                        active
-                          ? "bg-black text-white shadow-sm"
-                          : "text-zinc-500 hover:text-black"
-                      }`}
-                    >
-                      {area.label}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          </div>
-
-          {/* Category Filter Pills + Search */}
-          <div className="mt-3 md:mt-4 flex flex-col lg:flex-row lg:items-center gap-2.5">
-            <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1 lg:pb-0 flex-1">
-              <button
-                type="button"
-                onClick={() => setSelectedCategory("all")}
-                className={`shrink-0 px-3.5 py-1.5 rounded-full text-xs font-karla font-semibold tracking-wide transition-all cursor-pointer border ${
-                  selectedCategory === "all"
-                    ? "bg-sage text-white border-sage shadow-xs"
-                    : "bg-white text-zinc-600 border-zinc-200 hover:border-zinc-400 hover:text-black"
-                }`}
-              >
-                All ({categoryCounts.all ?? 0})
-              </button>
-              {CATEGORY_ORDER.map((catId) => {
-                const cat = CATEGORIES[catId];
-                const count = categoryCounts[catId] ?? 0;
-                if (count === 0) return null;
-                const active = selectedCategory === catId;
-                return (
-                  <button
-                    key={catId}
-                    type="button"
-                    onClick={() => setSelectedCategory(active ? "all" : catId)}
-                    className={`shrink-0 inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-karla font-semibold tracking-wide transition-all cursor-pointer border ${
-                      active
-                        ? "bg-black text-white border-black shadow-xs"
-                        : "bg-white text-zinc-600 border-zinc-200 hover:border-zinc-400 hover:text-black"
-                    }`}
-                  >
-                    <span
-                      className="w-2 h-2 rounded-full shrink-0"
-                      style={{ backgroundColor: active ? "#9CA986" : cat.color }}
-                    />
-                    {cat.label}
-                    <span className={active ? "text-zinc-300" : "text-zinc-400"}>
-                      {count}
-                    </span>
-                  </button>
-                );
-              })}
+          <div className="max-w-[1600px] mx-auto px-4 sm:px-6 py-2.5 flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <h1 className="text-3xl sm:text-4xl font-script leading-none">
+                <span className="sm:hidden">Cabo Recs</span>
+                <span className="hidden sm:inline">Cabo Recommendations</span>
+              </h1>
+              <p className="hidden sm:block text-xs font-karla text-zinc-500 mt-0.5 truncate">
+                Our favorite spots for tacos, sunset cocktails, long dinners &amp; essentials around Los Cabos.
+              </p>
             </div>
 
-            {/* Search Input */}
-            <div className="relative w-full lg:w-64 shrink-0">
-              <svg
-                className="w-4 h-4 text-zinc-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
-                fill="none"
-                stroke="currentColor"
-                viewBox="0 0 24 24"
-              >
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  strokeWidth={2}
-                  d="M21 21l-4.35-4.35m0 0A7.5 7.5 0 1010.5 18a7.5 7.5 0 006.15-3.35z"
-                />
-              </svg>
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search tacos, vegan, rooftop..."
-                className="w-full pl-9 pr-8 py-1.5 rounded-full bg-zinc-50 border border-zinc-200 text-sm font-karla text-zinc-800 placeholder:text-zinc-400 focus:outline-none focus:border-sage focus:bg-white transition-colors"
-              />
-              {searchQuery && (
-                <button
-                  type="button"
-                  onClick={() => setSearchQuery("")}
-                  aria-label="Clear search"
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-black text-xs"
-                >
-                  ✕
-                </button>
-              )}
-            </div>
-          </div>
-
-          {/* Mobile Map / List Switcher */}
-          <div className="mt-2.5 flex lg:hidden justify-center">
-            <div className="inline-flex bg-zinc-100 rounded-full p-1 w-full max-w-xs">
+            {/* Mobile Map / List Switcher tucked right in the header */}
+            <div className="inline-flex lg:hidden bg-zinc-100 rounded-full p-0.5 shrink-0">
               <button
                 type="button"
                 onClick={() => setMobileView("map")}
-                className={`flex-1 py-1.5 rounded-full font-karla text-xs uppercase tracking-wider font-semibold transition-all ${
-                  mobileView === "map" ? "bg-black text-white shadow-sm" : "text-zinc-500"
-                }`}
+                className={`px-3.5 py-1.5 rounded-full font-karla text-[11px] uppercase tracking-wider font-semibold transition-all cursor-pointer ${mobileView === "map" ? "bg-black text-white shadow-sm" : "text-zinc-500"
+                  }`}
               >
-                Map View
+                Map
               </button>
               <button
                 type="button"
                 onClick={() => setMobileView("list")}
-                className={`flex-1 py-1.5 rounded-full font-karla text-xs uppercase tracking-wider font-semibold transition-all ${
-                  mobileView === "list" ? "bg-black text-white shadow-sm" : "text-zinc-500"
-                }`}
+                className={`px-3.5 py-1.5 rounded-full font-karla text-[11px] uppercase tracking-wider font-semibold transition-all cursor-pointer ${mobileView === "list" ? "bg-black text-white shadow-sm" : "text-zinc-500"
+                  }`}
               >
                 List ({filtered.length})
               </button>
             </div>
           </div>
-        </div>
-      </section>
+        </section>
 
-      {/* Main Split-Screen Workspace: exact remaining viewport height (no outer scroll) */}
-      <section className="w-full max-w-[1600px] mx-auto flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden">
-        {/* Left List Column */}
-        <div
-          className={`w-full lg:w-[430px] xl:w-[460px] shrink-0 bg-zinc-50 border-r border-zinc-200/80 flex-1 lg:flex-initial lg:h-full overflow-y-auto ${
-            mobileView === "list" ? "block" : "hidden lg:block"
-          }`}
-        >
-          <div className="p-4 sm:p-5 space-y-3">
-            {/* Count + Legend Row */}
-            <div className="flex items-center justify-between text-xs font-karla text-zinc-500 px-1">
-              <span>
-                Showing <strong className="text-zinc-800">{filtered.length}</strong>{" "}
-                {filtered.length === 1 ? "spot" : "spots"}
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <span className="w-2 h-2 rounded-full bg-sage inline-block" />
-                Has A&amp;C note
-              </span>
+        {/* Main Split-Screen Workspace: exact remaining viewport height */}
+        <section className="w-full max-w-[1600px] mx-auto flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden">
+          {/* Left List Column */}
+          <div
+            className={`w-full lg:w-[420px] xl:w-[450px] shrink-0 bg-zinc-50 border-r border-zinc-200/80 flex-1 lg:flex-initial lg:h-full overflow-y-auto ${mobileView === "list" ? "block" : "hidden lg:block"
+              }`}
+          >
+            {/* Mobile-only sticky filters when browsing List view */}
+            <div className="lg:hidden sticky top-0 z-10 bg-white/95 backdrop-blur-md border-b border-zinc-200/80 px-4 py-2.5 space-y-2">
+              <div className="flex justify-center">{renderAreaPills(false)}</div>
+              {renderCategoryPills(false)}
             </div>
 
-            {filtered.length === 0 ? (
-              <div className="bg-white border border-zinc-200 rounded-xl p-8 text-center">
-                <p className="font-sans text-base text-zinc-800 mb-1">No spots match your filter</p>
-                <p className="font-karla text-sm text-zinc-500 mb-4">
-                  Try clearing your search or switching back to All Cabo.
-                </p>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSelectedArea("all");
-                    setSelectedCategory("all");
-                    setSearchQuery("");
-                  }}
-                  className="px-4 py-2 bg-black text-white font-sans text-xs uppercase tracking-wider rounded-full hover:bg-sage transition-colors cursor-pointer"
-                >
-                  Reset Filters
-                </button>
+            <div className="p-4 sm:p-5 space-y-3">
+              {/* Count + Legend Row */}
+              <div className="flex items-center justify-between text-xs font-karla text-zinc-500 px-1">
+                <span>
+                  Showing <strong className="text-zinc-800">{filtered.length}</strong>{" "}
+                  {filtered.length === 1 ? "spot" : "spots"}
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="w-2 h-2 rounded-full bg-sage inline-block" />
+                  Has A&amp;C note
+                </span>
               </div>
-            ) : (
-              filtered.map((rec) => {
-                const cat = CATEGORIES[rec.category];
-                const isActive = rec.id === activeId;
-                const driveTime = estimateDriveFromCape(rec.lat, rec.lng);
 
-                return (
-                  <div
-                    key={rec.id}
-                    ref={(node) => {
-                      if (node) cardRefs.current.set(rec.id, node);
-                      else cardRefs.current.delete(rec.id);
-                    }}
-                    onMouseEnter={() => setHoveredId(rec.id)}
-                    onMouseLeave={() => setHoveredId((prev) => (prev === rec.id ? null : prev))}
-                    onClick={() => handleSelectCard(rec)}
-                    className={`rounded-xl bg-white p-4 transition-all duration-200 cursor-pointer border ${
-                      isActive
-                        ? "border-sage ring-2 ring-sage/25 shadow-md"
-                        : "border-zinc-200/90 hover:border-zinc-300 hover:shadow-sm"
-                    }`}
-                  >
-                    {/* Top Meta Row */}
-                    <div className="flex items-center justify-between gap-2 mb-1.5">
-                      <span
-                        className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-karla font-semibold uppercase tracking-wider ${cat.bgClass} ${cat.textClass}`}
-                      >
-                        <span>{cat.glyph}</span>
-                        {cat.shortLabel}
-                      </span>
-                      <span className="text-[11px] font-karla text-zinc-400">
-                        {driveTime}
-                      </span>
-                    </div>
-
-                    {/* Title & Neighborhood */}
-                    <h2 className="font-sans text-lg text-zinc-900 leading-snug">
-                      {rec.name}
-                    </h2>
-                    <p className="font-karla text-xs text-zinc-500 mt-0.5">
-                      {rec.neighborhood}
-                    </p>
-
-                    {/* Arya & Christa's Note */}
-                    {rec.note && (
-                      <div className="mt-3 rounded-lg bg-sage/10 border-l-2 border-sage px-3 py-2.5">
-                        <p className="text-[10px] font-sans uppercase tracking-widest text-sage font-semibold mb-1">
-                          Arya &amp; Christa&apos;s Note
-                        </p>
-                        <p className="font-karla text-sm text-zinc-700 leading-relaxed">
-                          {rec.note}
-                        </p>
-                      </div>
-                    )}
-
-                    {/* Tags */}
-                    {rec.tags && rec.tags.length > 0 && (
-                      <div className="mt-3 flex flex-wrap gap-1.5">
-                        {rec.tags.map((tag) => (
-                          <span
-                            key={tag}
-                            className="px-2 py-0.5 rounded-md bg-zinc-100 text-zinc-600 font-karla text-[11px]"
-                          >
-                            {tag}
-                          </span>
-                        ))}
-                      </div>
-                    )}
-
-                    {/* Action Links */}
-                    <div className="mt-3.5 pt-3 border-t border-zinc-100 flex items-center justify-between gap-2">
-                      <a
-                        href={getMapsUrl(rec, platform)}
-                        target={platform === "desktop" ? "_blank" : undefined}
-                        rel={platform === "desktop" ? "noopener noreferrer" : undefined}
-                        onClick={(e) => e.stopPropagation()}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-black text-white font-karla text-xs font-medium hover:bg-sage transition-colors"
-                      >
-                        Open in Maps ↗
-                      </a>
-
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleSelectCard(rec, true);
-                        }}
-                        className="text-xs font-karla font-semibold text-zinc-500 hover:text-sage transition-colors cursor-pointer"
-                      >
-                        Pin on map →
-                      </button>
-                    </div>
-                  </div>
-                );
-              })
-            )}
-
-            {/* Friendly guest note */}
-            <div className="rounded-xl bg-white/80 border border-dashed border-zinc-300 px-4 py-3.5 text-center">
-              <p className="font-karla text-xs sm:text-sm text-zinc-600">
-                Have a favorite Cabo spot we should add?{" "}
-                <Link
-                  href="/contact"
-                  className="font-semibold text-zinc-900 underline decoration-sage underline-offset-2 hover:text-sage transition-colors"
-                >
-                  Let us know
-                </Link>{" "}
-                and we&apos;ll put it on the map!
-              </p>
-            </div>
-          </div>
-        </div>
-
-        {/* Right Interactive Map Column — fills exact remaining viewport height */}
-        <div
-          className={`relative w-full flex-1 min-h-0 bg-[#D7E1D8] overflow-hidden ${
-            mobileView === "map" ? "block" : "hidden lg:block"
-          }`}
-        >
-          <div className="absolute inset-0">
-            <div ref={mapContainerRef} style={{ width: "100%", height: "100%" }} />
-          </div>
-
-          {/* Floating Map Controls (Top-Left) */}
-          <div className="absolute top-4 left-4 z-10 flex flex-wrap gap-2">
-            <button
-              type="button"
-              onClick={() => fitMapToPlaces(filtered, true)}
-              className="px-3.5 py-2 rounded-full bg-white/95 backdrop-blur-md border border-zinc-200/90 shadow-md text-xs font-karla font-semibold text-zinc-800 hover:bg-black hover:text-white transition-colors cursor-pointer"
-            >
-              Fit All Pins
-            </button>
-            <button
-              type="button"
-              onClick={() =>
-                mapRef.current?.flyTo({
-                  center: [THE_CAPE.lng, THE_CAPE.lat],
-                  zoom: 14.2,
-                  duration: 750,
-                })
-              }
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-white/95 backdrop-blur-md border border-zinc-200/90 shadow-md text-xs font-karla font-semibold text-zinc-800 hover:bg-black hover:text-white transition-colors cursor-pointer"
-            >
-              <span className="w-2 h-2 rounded-full bg-sage" />
-              The Cape
-            </button>
-          </div>
-
-          {/* Floating Active Place Preview Card (Bottom of Map) */}
-          {activePlace && (
-            <div className="absolute bottom-4 left-4 right-4 sm:right-auto sm:w-[390px] z-20">
-              <div className="bg-white/95 backdrop-blur-md rounded-2xl border border-zinc-200/90 shadow-xl p-4">
-                <div className="flex items-start justify-between gap-3">
-                  <div>
-                    <div className="flex items-center gap-2 mb-1">
-                      <span
-                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-karla font-semibold uppercase tracking-wider ${
-                          CATEGORIES[activePlace.category].bgClass
-                        } ${CATEGORIES[activePlace.category].textClass}`}
-                      >
-                        {CATEGORIES[activePlace.category].glyph}{" "}
-                        {CATEGORIES[activePlace.category].shortLabel}
-                      </span>
-                      <span className="text-[11px] font-karla text-zinc-400">
-                        {estimateDriveFromCape(activePlace.lat, activePlace.lng)}
-                      </span>
-                    </div>
-                    <h3 className="font-sans text-lg text-zinc-900 leading-tight">
-                      {activePlace.name}
-                    </h3>
-                    <p className="font-karla text-xs text-zinc-500 mt-0.5">
-                      {activePlace.neighborhood}
-                    </p>
-                  </div>
+              {filtered.length === 0 ? (
+                <div className="bg-white border border-zinc-200 rounded-xl p-8 text-center">
+                  <p className="font-sans text-base text-zinc-800 mb-1">No spots match your filter</p>
+                  <p className="font-karla text-sm text-zinc-500 mb-4">
+                    Try switching back to All Cabo or clearing the category filter.
+                  </p>
                   <button
                     type="button"
-                    onClick={() => setActiveId(null)}
-                    aria-label="Close preview"
-                    className="w-7 h-7 rounded-full bg-zinc-100 hover:bg-zinc-200 text-zinc-500 hover:text-black flex items-center justify-center text-xs shrink-0 cursor-pointer"
+                    onClick={() => {
+                      setSelectedArea("all");
+                      setSelectedCategory("all");
+                    }}
+                    className="px-4 py-2 bg-black text-white font-sans text-xs uppercase tracking-wider rounded-full hover:bg-sage transition-colors cursor-pointer"
                   >
-                    ✕
+                    Reset Filters
                   </button>
                 </div>
+              ) : (
+                filtered.map((rec) => {
+                  const cat = CATEGORIES[rec.category];
+                  const isActive = rec.id === activeId;
+                  const driveTime = estimateDriveFromCape(rec.lat, rec.lng);
 
-                {activePlace.note && (
-                  <div className="mt-3 rounded-lg bg-sage/12 border-l-2 border-sage px-3 py-2">
-                    <p className="font-karla text-xs sm:text-sm text-zinc-700 leading-relaxed">
-                      {activePlace.note}
-                    </p>
-                  </div>
-                )}
+                  return (
+                    <div
+                      key={rec.id}
+                      ref={(node) => {
+                        if (node) cardRefs.current.set(rec.id, node);
+                        else cardRefs.current.delete(rec.id);
+                      }}
+                      onMouseEnter={() => setHoveredId(rec.id)}
+                      onMouseLeave={() => setHoveredId((prev) => (prev === rec.id ? null : prev))}
+                      onClick={() => handleSelectCard(rec)}
+                      className={`rounded-xl bg-white p-4 transition-all duration-200 cursor-pointer border ${isActive
+                          ? "border-sage ring-2 ring-sage/25 shadow-md"
+                          : "border-zinc-200/90 hover:border-zinc-300 hover:shadow-sm"
+                        }`}
+                    >
+                      {/* Top Meta Row */}
+                      <div className="flex items-center justify-between gap-2 mb-1.5">
+                        <span
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-karla font-semibold uppercase tracking-wider ${cat.bgClass} ${cat.textClass}`}
+                        >
+                          <span>{cat.glyph}</span>
+                          {cat.shortLabel}
+                        </span>
+                        <span className="text-[11px] font-karla text-zinc-400">{driveTime}</span>
+                      </div>
 
-                <div className="mt-3">
-                  <a
-                    href={getMapsUrl(activePlace, platform)}
-                    target={platform === "desktop" ? "_blank" : undefined}
-                    rel={platform === "desktop" ? "noopener noreferrer" : undefined}
-                    className="block w-full text-center py-2 px-3 rounded-full bg-black text-white font-karla text-xs font-semibold hover:bg-sage transition-colors"
+                      {/* Title & Neighborhood */}
+                      <h2 className="font-sans text-lg text-zinc-900 leading-snug">{rec.name}</h2>
+                      <p className="font-karla text-xs text-zinc-500 mt-0.5">{rec.neighborhood}</p>
+
+                      {/* Arya & Christa's Note */}
+                      {rec.note && (
+                        <div className="mt-3 rounded-lg bg-sage/10 border-l-2 border-sage px-3 py-2.5">
+                          <p className="text-[10px] font-sans uppercase tracking-widest text-sage font-semibold mb-1">
+                            Arya &amp; Christa&apos;s Note
+                          </p>
+                          <p className="font-karla text-sm text-zinc-700 leading-relaxed">
+                            {rec.note}
+                          </p>
+                        </div>
+                      )}
+
+                      {/* Tags */}
+                      {rec.tags && rec.tags.length > 0 && (
+                        <div className="mt-3 flex flex-wrap gap-1.5">
+                          {rec.tags.map((tag) => (
+                            <span
+                              key={tag}
+                              className="px-2 py-0.5 rounded-md bg-zinc-100 text-zinc-600 font-karla text-[11px]"
+                            >
+                              {tag}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+
+                      {/* Action Links */}
+                      <div className="mt-3.5 pt-3 border-t border-zinc-100 flex items-center justify-between gap-2">
+                        <a
+                          href={getMapsUrl(rec, platform)}
+                          target={platform === "desktop" ? "_blank" : undefined}
+                          rel={platform === "desktop" ? "noopener noreferrer" : undefined}
+                          onClick={(e) => e.stopPropagation()}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-black text-white font-karla text-xs font-medium hover:bg-sage transition-colors"
+                        >
+                          Open in Maps ↗
+                        </a>
+
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleSelectCard(rec, true);
+                          }}
+                          className="text-xs font-karla font-semibold text-zinc-500 hover:text-sage transition-colors cursor-pointer"
+                        >
+                          Pin on map →
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+
+              {/* Friendly guest note */}
+              <div className="rounded-xl bg-white/80 border border-dashed border-zinc-300 px-4 py-3.5 text-center">
+                <p className="font-karla text-xs sm:text-sm text-zinc-600">
+                  Have a favorite Cabo spot we should add?{" "}
+                  <Link
+                    href="/contact"
+                    className="font-semibold text-zinc-900 underline decoration-sage underline-offset-2 hover:text-sage transition-colors"
                   >
-                    Open in Maps ↗
-                  </a>
-                </div>
+                    Let us know
+                  </Link>{" "}
+                  and we&apos;ll put it on the map!
+                </p>
               </div>
             </div>
-          )}
-        </div>
-      </section>
-    </div>
+          </div>
+
+          {/* Right Interactive Map Column — fills exact remaining viewport height */}
+          <div
+            className={`relative w-full flex-1 min-h-0 bg-[#D7E1D8] overflow-hidden ${mobileView === "map" ? "block" : "hidden lg:block"
+              }`}
+          >
+            <div className="absolute inset-0">
+              <div ref={mapContainerRef} style={{ width: "100%", height: "100%" }} />
+            </div>
+
+            {/* Floating Map Filter Overlay (Top) */}
+            <div className="absolute top-3 left-3 right-3 z-10 pointer-events-none flex flex-col gap-2">
+              {/* Row 1: Area segmented pill + Fit All + The Cape */}
+              <div className="flex flex-wrap items-center gap-2 pointer-events-auto">
+                {renderAreaPills(true)}
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => fitMapToPlaces(filtered, true)}
+                    className="px-3 py-1.5 rounded-full bg-white/92 backdrop-blur-md border border-zinc-200/90 shadow-md text-[11px] font-karla font-semibold text-zinc-800 hover:bg-black hover:text-white transition-colors cursor-pointer"
+                  >
+                    Fit All
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      mapRef.current?.flyTo({
+                        center: [THE_CAPE.lng, THE_CAPE.lat],
+                        zoom: 14.2,
+                        duration: 750,
+                      })
+                    }
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/92 backdrop-blur-md border border-zinc-200/90 shadow-md text-[11px] font-karla font-semibold text-zinc-800 hover:bg-black hover:text-white transition-colors cursor-pointer"
+                  >
+                    <span className="w-2 h-2 rounded-full bg-sage" />
+                    The Cape
+                  </button>
+                </div>
+              </div>
+
+              {/* Row 2: Horizontal scrollable Category chips */}
+              <div className="pointer-events-auto">{renderCategoryPills(true)}</div>
+            </div>
+
+            {/* Floating Active Place Preview Card (Bottom of Map) */}
+            {activePlace && (
+              <div className="absolute bottom-4 left-3 right-12 sm:right-auto sm:left-4 sm:w-[390px] z-20">
+                <div className="bg-white/95 backdrop-blur-md rounded-2xl border border-zinc-200/90 shadow-xl p-4">
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <div className="flex items-center gap-2 mb-1">
+                        <span
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-karla font-semibold uppercase tracking-wider ${CATEGORIES[activePlace.category].bgClass
+                            } ${CATEGORIES[activePlace.category].textClass}`}
+                        >
+                          {CATEGORIES[activePlace.category].glyph}{" "}
+                          {CATEGORIES[activePlace.category].shortLabel}
+                        </span>
+                        <span className="text-[11px] font-karla text-zinc-400">
+                          {estimateDriveFromCape(activePlace.lat, activePlace.lng)}
+                        </span>
+                      </div>
+                      <h3 className="font-sans text-lg text-zinc-900 leading-tight">
+                        {activePlace.name}
+                      </h3>
+                      <p className="font-karla text-xs text-zinc-500 mt-0.5">
+                        {activePlace.neighborhood}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setActiveId(null)}
+                      aria-label="Close preview"
+                      className="w-7 h-7 rounded-full bg-zinc-100 hover:bg-zinc-200 text-zinc-500 hover:text-black flex items-center justify-center text-xs shrink-0 cursor-pointer"
+                    >
+                      ✕
+                    </button>
+                  </div>
+
+                  {activePlace.note && (
+                    <div className="mt-3 rounded-lg bg-sage/12 border-l-2 border-sage px-3 py-2">
+                      <p className="font-karla text-xs sm:text-sm text-zinc-700 leading-relaxed">
+                        {activePlace.note}
+                      </p>
+                    </div>
+                  )}
+
+                  <div className="mt-3">
+                    <a
+                      href={getMapsUrl(activePlace, platform)}
+                      target={platform === "desktop" ? "_blank" : undefined}
+                      rel={platform === "desktop" ? "noopener noreferrer" : undefined}
+                      className="block w-full text-center py-2 px-3 rounded-full bg-black text-white font-karla text-xs font-semibold hover:bg-sage transition-colors"
+                    >
+                      Open in Maps ↗
+                    </a>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        </section>
+      </div>
     </>
   );
 }
