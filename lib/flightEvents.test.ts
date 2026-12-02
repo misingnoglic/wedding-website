@@ -188,3 +188,13 @@ test('the RSVP form sums a flight up in one line, naming a day that differs from
   const overnight = { ...out, destination: 'JFK', apiDepartTime: '23:30', apiArriveDate: '2026-12-14', apiArriveTime: '07:10' }
   assert.equal(flightSummary(rsvpFlight(overnight, ['amy'])), 'DL 595 · Leaves Cabo 11:30 PM, lands in JFK 7:10 AM on Dec 14')
 })
+
+test('a flight the airline data doesn’t know leaves out the unknown airport', () => {
+  const notFound = { apiStatus: 'NOT_FOUND', apiDepartDate: null, apiDepartTime: null, apiArriveDate: null, apiArriveTime: null }
+  const arrival = flight({ ...notFound, origin: null, destination: null, reports: [report('amy', '08:00', '11:31')] })
+  assert.equal(flightSummary(rsvpFlight(arrival, ['amy'])), 'DL 595 · Leaves 8:00 AM, lands in Cabo 11:31 AM')
+  const departure = flight({ ...notFound, direction: 'DEPARTURE', date: '2026-12-13', origin: null, destination: null, reports: [report('amy', '13:58', '17:56')] })
+  const info = rsvpFlight(departure, ['amy'])
+  assert.deepEqual([info.from, info.to], ['SJD', null])
+  assert.equal(flightSummary(info), 'DL 595 · Leaves Cabo 1:58 PM, lands 5:56 PM')
+})

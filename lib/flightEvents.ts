@@ -33,8 +33,8 @@ export interface FlightEventInfo {
   notFound: boolean // the airline data doesn't know the flight and nobody has given times
   flightNumber: string
   date: string // as the guest entered it: the landing date for arrivals, the takeoff date for departures
-  from: string
-  to: string
+  from: string | null // null when the airline data doesn't know the airport
+  to: string | null
   departDate: string
   departTime: string | null
   arriveDate: string | null
@@ -79,8 +79,8 @@ export function flightInfo(flight: ViewerFlight, familyGuestIds: string[]): Flig
     notFound: flight.apiStatus === 'NOT_FOUND' && times.source === 'NONE',
     flightNumber: flight.flightNumber,
     date: flight.date,
-    from: flight.origin ?? (arrival ? 'origin' : 'SJD'),
-    to: flight.destination ?? (arrival ? 'SJD' : 'destination'),
+    from: flight.origin ?? (arrival ? null : 'SJD'),
+    to: flight.destination ?? (arrival ? 'SJD' : null),
     departDate: departDateOf(flight),
     departTime: times.departTime,
     arriveDate: times.arriveDate,
@@ -161,8 +161,9 @@ export const rsvpFlight = (flight: ViewerFlight, familyGuestIds: string[]): Rsvp
 export function flightSummary(f: RsvpFlight) {
   const arrival = f.direction === 'ARRIVAL'
   const on = (date: string) => (date === f.date ? '' : ` on ${shortDate(date)}`)
-  const leaves = f.departTime && `leaves ${arrival ? f.from : 'Cabo'} ${formatTime(f.departTime)}${on(f.departDate)}`
-  const lands = f.arriveTime && `lands in ${arrival ? 'Cabo' : f.to} ${formatTime(f.arriveTime)}${on(f.arriveDate ?? f.departDate)}`
+  const at = (place: string | null) => (place ? `${place} ` : '')
+  const leaves = f.departTime && `leaves ${at(arrival ? f.from : 'Cabo')}${formatTime(f.departTime)}${on(f.departDate)}`
+  const lands = f.arriveTime && `lands ${at(arrival ? 'in Cabo' : f.to && `in ${f.to}`)}${formatTime(f.arriveTime)}${on(f.arriveDate ?? f.departDate)}`
   const times = [leaves, lands].filter(Boolean).join(', ')
   return `${f.flightNumber} · ${times.charAt(0).toUpperCase()}${times.slice(1)}`
 }
