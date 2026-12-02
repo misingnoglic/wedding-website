@@ -743,15 +743,15 @@ export default function RsvpForm({ family, flights: savedFlights }: { family: Fa
                         )}
                       </div>
                       <div className={guestState[guest.id].hasBookedTravel === true ? "grid grid-cols-1 md:grid-cols-2 gap-x-4 gap-y-6 animate-in fade-in slide-in-from-top-2 mt-4" : "hidden"}>
-                        <div className="col-span-1 md:col-span-2 p-3 bg-sage/5 border border-sage/20 rounded-md text-sm text-zinc-600 font-karla">
-                          If you&apos;ve only booked your flights or only your hotel, enter that and leave the rest blank. You can always come back and add the rest later.
-                        </div>
+                        <p className="col-span-1 md:col-span-2 text-sm text-zinc-600 font-karla">
+                          Send us your flights so we know when everyone&apos;s getting in. They&apos;ll show up on your itinerary, and if you&apos;d like, we can help you share a ride with others landing around the same time.
+                        </p>
                         <div>
                           <label className="block text-sm font-medium text-zinc-700 mb-1">Arrival Flight Number</label>
                           {flightNumberInput(guest.id, 'arrivalFlightNumber', 'e.g. AA 1234')}
                         </div>
                         <div>
-                          <label className="block text-sm font-medium text-zinc-700 mb-1">Arrival Date</label>
+                          <label className="block text-sm font-medium text-zinc-700 mb-1">Date you land in Cabo</label>
                           <div className="flex items-center">
                             <button type="button" onClick={() => adjustDate(guest.id, 'arrivalDate', -1)} className="px-3 py-2 bg-zinc-50 border border-zinc-200 rounded-l-md hover:bg-zinc-100 transition-colors font-mono font-bold text-zinc-600">-</button>
                             <input
@@ -764,7 +764,7 @@ export default function RsvpForm({ family, flights: savedFlights }: { family: Fa
                             <button type="button" onClick={() => adjustDate(guest.id, 'arrivalDate', 1)} className="px-3 py-2 bg-zinc-50 border border-zinc-200 rounded-r-md hover:bg-zinc-100 transition-colors font-mono font-bold text-zinc-600">+</button>
                           </div>
                         </div>
-                        <div className="col-span-1 md:col-span-2 empty:hidden">
+                        <div className="col-span-1 md:col-span-2 -mt-3 empty:hidden">
                           <FlightStatus
                             number={guestState[guest.id].arrivalFlightNumber}
                             date={guestState[guest.id].arrivalDate}
@@ -778,7 +778,7 @@ export default function RsvpForm({ family, flights: savedFlights }: { family: Fa
                           {flightNumberInput(guest.id, 'departureFlightNumber', 'e.g. DL 567')}
                         </div>
                         <div>
-                          <label className="block text-sm font-medium text-zinc-700 mb-1">Departure Date</label>
+                          <label className="block text-sm font-medium text-zinc-700 mb-1">Date you leave Cabo</label>
                           <div className="flex items-center">
                             <button type="button" onClick={() => adjustDate(guest.id, 'departureDate', -1)} className="px-3 py-2 bg-zinc-50 border border-zinc-200 rounded-l-md hover:bg-zinc-100 transition-colors font-mono font-bold text-zinc-600">-</button>
                             <input
@@ -791,7 +791,7 @@ export default function RsvpForm({ family, flights: savedFlights }: { family: Fa
                             <button type="button" onClick={() => adjustDate(guest.id, 'departureDate', 1)} className="px-3 py-2 bg-zinc-50 border border-zinc-200 rounded-r-md hover:bg-zinc-100 transition-colors font-mono font-bold text-zinc-600">+</button>
                           </div>
                         </div>
-                        <div className="col-span-1 md:col-span-2 empty:hidden">
+                        <div className="col-span-1 md:col-span-2 -mt-3 empty:hidden">
                           <FlightStatus
                             number={guestState[guest.id].departureFlightNumber}
                             date={guestState[guest.id].departureDate}

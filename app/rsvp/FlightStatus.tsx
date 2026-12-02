@@ -8,6 +8,7 @@ import { isCompleteFlightNumber, normalizeFlightNumber } from '@/lib/guestFields
 
 const POLL_MS = 2_000
 const GIVE_UP_MS = 20_000
+const hint = 'font-karla text-sm text-amber-800'
 
 /**
  * The family's flights: from the page (which saves refresh), and polled while an airline lookup is
@@ -53,7 +54,11 @@ export default function FlightStatus({
   saving: boolean
 }) {
   const flightNumber = normalizeFlightNumber(number)
-  if (!isCompleteFlightNumber(flightNumber) || !date) return null
+  if (!flightNumber) return null
+  if (!isCompleteFlightNumber(flightNumber)) {
+    return <p className={hint}>That doesn&apos;t look like a flight number. It should look like AS 1326.</p>
+  }
+  if (!date) return <p className={hint}>Add the date too so we can find your flight.</p>
 
   const current = flight?.flightNumber === flightNumber && flight.date === date ? flight : null
   const hasTimes = !!(current?.departTime || current?.arriveTime)
