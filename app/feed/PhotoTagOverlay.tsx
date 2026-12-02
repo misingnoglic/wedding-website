@@ -73,7 +73,7 @@ export default function PhotoTagOverlay({
       {/* Video player OR image with clickable face boxes */}
       {media.kind === 'video' ? (
         <div className="w-full max-w-3xl mx-auto rounded-xl overflow-hidden bg-black">
-          {media.muxPlaybackId ? (
+          {media.muxPlaybackId && media.muxStatus === 'ready' ? (
             <MuxPlayer
               playbackId={media.muxPlaybackId}
               tokens={
@@ -85,11 +85,19 @@ export default function PhotoTagOverlay({
                   : undefined
               }
               streamType="on-demand"
+              playsInline
               className="w-full max-h-[68vh]"
             />
           ) : (
-            <div className="py-24 text-center text-zinc-300 font-karla text-sm">
-              Processing video for playback... check back in a moment.
+            <div className="py-24 px-4 flex flex-col items-center justify-center gap-3 text-center text-zinc-300 font-karla text-sm">
+              {media.muxStatus === 'errored' ? (
+                <span>Video could not be processed. You can still download the original file above.</span>
+              ) : (
+                <>
+                  <span className="w-6 h-6 rounded-full border-2 border-white/30 border-t-white animate-spin" />
+                  <span>Processing video… it will be playable in a few seconds.</span>
+                </>
+              )}
             </div>
           )}
         </div>

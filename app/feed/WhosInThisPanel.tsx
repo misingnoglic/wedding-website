@@ -85,15 +85,14 @@ export default function WhosInThisPanel({
     }
   }
 
-  if (!summary) {
-    return (
-      <div className="bg-white/95 rounded-2xl border border-sage/30 p-5 shadow-sm">
-        <p className="font-karla text-sm text-zinc-600">Scanning uploaded photos for faces...</p>
-      </div>
-    )
+  if (!summary || !summary.done) {
+    return null
   }
 
   const remainingQuestions = summary.questions.filter((q) => !answeredFaceIds.has(q.faceId))
+  if (remainingQuestions.length === 0) {
+    return null
+  }
   const foundNames = summary.foundGuests.map((g) => g.name)
 
   return (

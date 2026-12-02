@@ -1,29 +1,27 @@
-export type WeddingEvent = 'WELCOME' | 'REHEARSAL' | 'WEDDING' | 'OTHER'
+export type WeddingEvent = 'WELCOME' | 'WEDDING'
 
 export const WEDDING_EVENTS: Array<{ id: WeddingEvent; label: string }> = [
   { id: 'WELCOME', label: 'Welcome Party' },
-  { id: 'REHEARSAL', label: 'Rehearsal Dinner' },
   { id: 'WEDDING', label: 'Wedding Day' },
-  { id: 'OTHER', label: 'Weekend Moments' },
 ]
 
 export function eventLabel(event: string | null | undefined): string {
   const match = WEDDING_EVENTS.find((e) => e.id === event)
-  return match ? match.label : 'Weekend Moments'
+  return match ? match.label : ''
 }
 
 export function isWeddingEvent(value: string | null | undefined): value is WeddingEvent {
-  return value === 'WELCOME' || value === 'REHEARSAL' || value === 'WEDDING' || value === 'OTHER'
+  return value === 'WELCOME' || value === 'WEDDING'
 }
 
 // Guess the wedding event from a photo's timestamp in Cabo San Lucas local time (UTC-7, MST).
 // Dec 10, 2026: Welcome Party
-// Dec 11, 2026: Rehearsal Dinner
-// Dec 12, 2026 (through 4 AM Dec 13 for the after-party): Wedding Day
-export function guessWeddingEvent(takenAt: Date | string | null | undefined): WeddingEvent {
-  if (!takenAt) return 'OTHER'
+// Dec 12, 2026 (through 5 AM Dec 13 for the after-party): Wedding Day
+// Outside those event windows (or missing EXIF): null (no event tag).
+export function guessWeddingEvent(takenAt: Date | string | null | undefined): WeddingEvent | null {
+  if (!takenAt) return null
   const date = typeof takenAt === 'string' ? new Date(takenAt) : takenAt
-  if (Number.isNaN(date.getTime())) return 'OTHER'
+  if (Number.isNaN(date.getTime())) return null
 
   // Shift UTC to Cabo local time (UTC-7, no DST in December)
   const caboMs = date.getTime() - 7 * 60 * 60 * 1000
@@ -33,11 +31,10 @@ export function guessWeddingEvent(takenAt: Date | string | null | undefined): We
   const day = cabo.getUTCDate()
   const hour = cabo.getUTCHours()
 
-  if (year !== 2026 || month !== 12) return 'OTHER'
+  if (year !== 2026 || month !== 12) return null
   if (day === 10) return 'WELCOME'
-  if (day === 11) return 'REHEARSAL'
   if (day === 12 || (day === 13 && hour < 5)) return 'WEDDING'
-  return 'OTHER'
+  return null
 }
 
 export function inferExtensionFromMimeOrName(mimeType: string | null | undefined, filename: string | null | undefined): string {

@@ -116,6 +116,8 @@ export interface UploadBatchStatus {
   completed: number
   skippedDuplicates: number
   failed: number
+  photoCount: number
+  videoCount: number
   error: string | null
   createdPostId: string | null
   createdMediaIds: string[]
@@ -216,6 +218,8 @@ export default function UploadManagerProvider({ children }: { children: React.Re
       if (files.length === 0) return
 
       const batchId = `batch_${Date.now()}`
+      const initialVideoCount = files.filter((f) => f.type.startsWith('video/')).length
+      const initialPhotoCount = files.length - initialVideoCount
       setActiveBatch({
         id: batchId,
         phase: 'preparing',
@@ -223,6 +227,8 @@ export default function UploadManagerProvider({ children }: { children: React.Re
         completed: 0,
         skippedDuplicates: 0,
         failed: 0,
+        photoCount: initialPhotoCount,
+        videoCount: initialVideoCount,
         error: null,
         createdPostId: null,
         createdMediaIds: [],
@@ -290,6 +296,8 @@ export default function UploadManagerProvider({ children }: { children: React.Re
             completed: 0,
             skippedDuplicates,
             failed: 0,
+            photoCount: initialPhotoCount,
+            videoCount: initialVideoCount,
             error: null,
             createdPostId: null,
             createdMediaIds: [],
@@ -470,10 +478,12 @@ export default function UploadManagerProvider({ children }: { children: React.Re
         setActiveBatch({
           id: batchId,
           phase: 'done',
-          total: prepared.length,
+          total: totalToUpload,
           completed: successful.length,
           skippedDuplicates,
           failed,
+          photoCount: successful.filter((u) => u.kind === 'photo').length,
+          videoCount: successful.filter((u) => u.kind === 'video').length,
           error: failed > 0 ? lastFailureMessage : null,
           createdPostId: postData.postId,
           createdMediaIds: postData.mediaIds,
@@ -524,6 +534,15 @@ function FloatingUploadBanner({
     batch.total > 0 ? Math.min(100, Math.round((batch.completed / batch.total) * 100)) : 0
 
   const hasPartialFailure = batch.phase === 'done' && batch.failed > 0
+  const unitNoun = (count: number) => {
+    if (batch.videoCount > 0 && batch.photoCount === 0) {
+      return count === 1 ? 'video' : 'videos'
+    }
+    if (batch.photoCount > 0 && batch.videoCount === 0) {
+      return count === 1 ? 'photo' : 'photos'
+    }
+    return count === 1 ? 'item' : 'items'
+  }
 
   return (
     <div
@@ -534,15 +553,15 @@ function FloatingUploadBanner({
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <p className="font-sans text-sm font-medium text-black">
-            {batch.phase === 'preparing' && `Preparing ${batch.total} photo${batch.total === 1 ? '' : 's'}...`}
+            {batch.phase === 'preparing' && `Preparing ${batch.total} ${unitNoun(batch.total)}...`}
             {batch.phase === 'uploading' &&
               `Uploading ${batch.completed} of ${batch.total}...${batch.failed > 0 ? ` (${batch.failed} failed)` : ''}`}
             {batch.phase === 'saving' && 'Posting to feed...'}
             {batch.phase === 'done' &&
               (batch.completed > 0
                 ? hasPartialFailure
-                  ? `Posted ${batch.completed} of ${batch.total} photo${batch.total === 1 ? '' : 's'} (${batch.failed} failed)`
-                  : `Posted ${batch.completed} photo${batch.completed === 1 ? '' : 's'}${batch.skippedDuplicates > 0 ? ` (${batch.skippedDuplicates} duplicate${batch.skippedDuplicates === 1 ? '' : 's'} skipped)` : ''}`
+                  ? `Posted ${batch.completed} of ${batch.total} ${unitNoun(batch.total)} (${batch.failed} failed)`
+                  : `Posted ${batch.completed} ${unitNoun(batch.completed)}${batch.skippedDuplicates > 0 ? ` (${batch.skippedDuplicates} duplicate${batch.skippedDuplicates === 1 ? '' : 's'} skipped)` : ''}`
                 : `Skipped ${batch.skippedDuplicates} already-uploaded photo${batch.skippedDuplicates === 1 ? '' : 's'}`)}
             {batch.phase === 'error' && 'Upload interrupted'}
           </p>
