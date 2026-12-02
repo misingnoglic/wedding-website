@@ -38,6 +38,15 @@ function formatDate(iso: string | null): string {
   }
 }
 
+function pauseOtherVideos(activeEl: EventTarget | null) {
+  if (typeof document === 'undefined') return
+  document.querySelectorAll('mux-player').forEach((el) => {
+    if (el !== activeEl && typeof (el as unknown as HTMLMediaElement).pause === 'function') {
+      ;(el as unknown as HTMLMediaElement).pause()
+    }
+  })
+}
+
 export default function FeedClient({
   initialPosts,
   initialNextCursor,
@@ -805,6 +814,7 @@ export default function FeedClient({
                               poster={m.thumbUrl ?? undefined}
                               streamType="on-demand"
                               playsInline
+                              onPlay={(e) => pauseOtherVideos(e.currentTarget)}
                               style={
                                 post.media.length === 1
                                   ? {
