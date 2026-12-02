@@ -10,7 +10,7 @@ export async function GET() {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
   }
 
-  const [statusCounts, unnamedGroups, unsureFaces, settings, recentPosts, guests] =
+  const [statusCounts, unnamedGroups, unsureFaces, settings, recentPosts, guests, seedMedia] =
     await Promise.all([
       db.media.groupBy({
         by: ['faceStatus'],
@@ -57,6 +57,30 @@ export async function GET() {
         where: attendingAnyEventWhere,
         select: { id: true, name: true },
         orderBy: { name: 'asc' },
+      }),
+      db.media.findMany({
+        where: { kind: 'seed' },
+        orderBy: { createdAt: 'desc' },
+        take: 60,
+        include: {
+          tags: {
+            select: {
+              faceId: true,
+              guestId: true,
+              guest: { select: { name: true } },
+            },
+          },
+          faces: {
+            where: { state: { not: 'dismissed' } },
+            orderBy: { qualityScore: 'desc' },
+            include: {
+              group: {
+                include: { guest: { select: { id: true, name: true } } },
+              },
+              declines: { select: { guestId: true } },
+            },
+          },
+        },
       }),
     ])
 
@@ -124,10 +148,63 @@ export async function GET() {
     }))
   )
 
+  const allSeedPhotos = await Promise.all(
+    seedMedia.map(async (m) => {
+      const taggedFaceIds = new Set(m.tags.map((t) => t.faceId).filter(Boolean))
+      const taggedGuestIds = new Set(m.tags.map((t) => t.guestId))
+      const photoUrl = await signKey(m.r2ThumbKey ?? m.r2DisplayKey ?? m.r2OriginalKey)
+
+      const untaggedFaces = m.faces
+        .filter((f) => !taggedFaceIds.has(f.id))
+        .map((f) => {
+          const declined = new Set(f.declines.map((d) => d.guestId))
+          const groupGuestId = f.group?.guestId ?? null
+          const groupGuestName = f.group?.guest?.name ?? null
+          const suggestedGuestId =
+            groupGuestId && !declined.has(groupGuestId) && !taggedGuestIds.has(groupGuestId)
+              ? groupGuestId
+              : null
+          return {
+            id: f.id,
+            mediaId: m.id,
+            boxX: f.boxX,
+            boxY: f.boxY,
+            boxW: f.boxW,
+            boxH: f.boxH,
+            photoUrl,
+            suggestedGuestId,
+            suggestedGuestName: suggestedGuestId ? groupGuestName : null,
+          }
+        })
+
+      return {
+        id: m.id,
+        filename: m.originalFilename ?? 'Seed photo',
+        faceStatus: m.faceStatus,
+        faceLastError: m.faceLastError,
+        photoUrl,
+        totalFaces: m.faces.length,
+        taggedNames: m.tags.map((t) => t.guest.name),
+        untaggedFaces,
+        createdAt: m.createdAt.toISOString(),
+      }
+    })
+  )
+
+  const seedPhotos = allSeedPhotos.filter(
+    (s) =>
+      s.faceStatus !== 'done' ||
+      s.untaggedFaces.length > 0 ||
+      s.totalFaces === 0
+  )
+  const taggedSeedCount = allSeedPhotos.length - seedPhotos.length
+
   return NextResponse.json({
     counts,
     unnamedGroups: groupsPayload,
     unsureFaces: unsurePayload,
+    seedPhotos,
+    taggedSeedCount,
     settings: settings ?? {
       id: 'default',
       groupingCutoff: 0.54,
@@ -379,6 +456,56 @@ export async function POST(req: Request) {
       })
       await enqueueFaceJobs(items.map((i) => i.mediaId))
       return NextResponse.json({ ok: true, queued: items.length })
+    }
+
+    case 'delete_seed': {
+      const mediaId = String(body?.mediaId || '')
+      if (!mediaId) return NextResponse.json({ error: 'Missing mediaId' }, { status: 400 })
+      const seed = await db.media.findFirst({
+        where: { id: mediaId, kind: 'seed' },
+        select: { id: true, faces: { select: { groupId: true } } },
+      })
+      if (!seed) return NextResponse.json({ error: 'Seed photo not found' }, { status: 404 })
+      const affectedGroupIds = Array.from(
+        new Set(seed.faces.map((f) => f.groupId).filter((g): g is string => Boolean(g)))
+      )
+      await db.media.delete({ where: { id: seed.id } })
+      for (const gid of affectedGroupIds) {
+        const remaining = await db.face.count({ where: { groupId: gid } })
+        await db.faceGroup.update({ where: { id: gid }, data: { faceCount: remaining } })
+      }
+      return NextResponse.json({ ok: true })
+    }
+
+    case 'dismiss_face': {
+      const faceId = String(body?.faceId || '')
+      if (!faceId) return NextResponse.json({ error: 'Missing faceId' }, { status: 400 })
+      const face = await db.face.findUnique({
+        where: { id: faceId },
+        select: { id: true, groupId: true },
+      })
+      if (!face) return NextResponse.json({ error: 'Face not found' }, { status: 404 })
+      await db.face.update({
+        where: { id: faceId },
+        data: { state: 'dismissed', groupId: null, isLocked: false },
+      })
+      if (face.groupId) {
+        const remaining = await db.face.count({ where: { groupId: face.groupId } })
+        await db.faceGroup.update({ where: { id: face.groupId }, data: { faceCount: remaining } })
+      }
+      return NextResponse.json({ ok: true })
+    }
+
+    case 'process_waiting': {
+      const rows = await db.media.findMany({
+        where: { kind: { in: ['photo', 'profile', 'seed'] }, faceStatus: 'waiting' },
+        select: { id: true },
+        take: 100,
+      })
+      if (rows.length > 0) {
+        await enqueueFaceJobs(rows.map((r) => r.id))
+      }
+      return NextResponse.json({ ok: true, queued: rows.length })
     }
 
     default:

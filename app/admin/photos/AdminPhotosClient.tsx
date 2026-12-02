@@ -16,10 +16,36 @@ interface AdminFaceThumb {
   photoUrl: string | null
 }
 
+interface AdminSeedFace {
+  id: string
+  mediaId: string
+  boxX: number
+  boxY: number
+  boxW: number
+  boxH: number
+  photoUrl: string | null
+  suggestedGuestId: string | null
+  suggestedGuestName: string | null
+}
+
+interface AdminSeedPhoto {
+  id: string
+  filename: string
+  faceStatus: string
+  faceLastError: string | null
+  photoUrl: string | null
+  totalFaces: number
+  taggedNames: string[]
+  untaggedFaces: AdminSeedFace[]
+  createdAt: string
+}
+
 interface AdminPhotosData {
   counts: { waiting: number; processing: number; done: number; failed: number }
   unnamedGroups: Array<{ id: string; faceCount: number; faces: AdminFaceThumb[] }>
   unsureFaces: AdminFaceThumb[]
+  seedPhotos: AdminSeedPhoto[]
+  taggedSeedCount: number
   settings: {
     groupingCutoff: number
     autoTagCutoff: number
@@ -52,12 +78,13 @@ export default function AdminPhotosClient() {
   const [tab, setTab] = useState<AdminTab>('who')
   const [busyMsg, setBusyMsg] = useState<string | null>(null)
   const [selectedGuestByGroup, setSelectedGuestByGroup] = useState<Record<string, string>>({})
+  const [seedSearchByFace, setSeedSearchByFace] = useState<Record<string, string>>({})
   const [seedUploading, setSeedUploading] = useState(false)
   const [seedStatus, setSeedStatus] = useState<string | null>(null)
   const [settingsDraft, setSettingsDraft] = useState<AdminPhotosData['settings'] | null>(null)
 
   const refresh = useCallback(async () => {
-    const res = await fetch('/api/admin/photos')
+    const res = await fetch('/api/admin/photos', { cache: 'no-store' })
     if (res.ok) {
       const json = (await res.json()) as AdminPhotosData
       setData(json)
@@ -68,7 +95,7 @@ export default function AdminPhotosClient() {
 
   useEffect(() => {
     let cancelled = false
-    fetch('/api/admin/photos')
+    fetch('/api/admin/photos', { cache: 'no-store' })
       .then((res) => (res.ok ? (res.json() as Promise<AdminPhotosData>) : null))
       .then((json) => {
         if (cancelled) return
@@ -85,6 +112,58 @@ export default function AdminPhotosClient() {
       cancelled = true
     }
   }, [])
+
+  // Auto-poll every 2.5s while any photo is processing or any seed photo is waiting/processing
+  const hasActiveJobs = Boolean(
+    data &&
+      (data.counts.processing > 0 ||
+        data.seedPhotos.some((s) => s.faceStatus === 'waiting' || s.faceStatus === 'processing'))
+  )
+  useEffect(() => {
+    if (!hasActiveJobs) return
+    const timer = setInterval(() => {
+      refresh()
+    }, 2500)
+    return () => clearInterval(timer)
+  }, [hasActiveJobs, refresh])
+
+  async function handleSeedTagFace(mediaId: string, faceId: string, guestId: string) {
+    setBusyMsg('Tagging face...')
+    try {
+      const res = await fetch('/api/feed/tags', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mediaId, guestId, faceId }),
+      })
+      if (!res.ok) {
+        const err = (await res.json().catch(() => null)) as { error?: string } | null
+        alert(err?.error || 'Could not tag face')
+      } else {
+        setSeedSearchByFace((prev) => {
+          const next = { ...prev }
+          delete next[faceId]
+          return next
+        })
+      }
+      await refresh()
+    } finally {
+      setBusyMsg(null)
+    }
+  }
+
+  async function handleSeedDeclineFace(faceId: string, guestId: string) {
+    setBusyMsg('Updating suggestion...')
+    try {
+      await fetch('/api/feed/faces/decline', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ faceId, guestId }),
+      })
+      await refresh()
+    } finally {
+      setBusyMsg(null)
+    }
+  }
 
   async function runAction(payload: Record<string, unknown>, label: string) {
     setBusyMsg(label)
@@ -148,7 +227,7 @@ export default function AdminPhotosClient() {
           body: JSON.stringify({ action: 'seed_create', items: uploaded }),
         })
         setSeedStatus(
-          `Queued ${uploaded.length} seed photo${uploaded.length === 1 ? '' : 's'} for face grouping. Check "Who is this?" in ~10 seconds to name each row.`
+          `Uploaded ${uploaded.length} seed photo${uploaded.length === 1 ? '' : 's'} — detecting faces below…`
         )
         await refresh()
       }
@@ -180,7 +259,7 @@ export default function AdminPhotosClient() {
           {(
             [
               ['who', `Who is this? (${data.unnamedGroups.length})`],
-              ['seed', 'Seed faces'],
+              ['seed', `Seed faces (${data.seedPhotos.length})`],
               ['unsure', `Unsure (${data.unsureFaces.length})`],
               ['posts', `Posts & Pinning (${data.posts.length})`],
               ['settings', 'Processing & Settings'],
@@ -199,13 +278,26 @@ export default function AdminPhotosClient() {
           ))}
         </div>
 
-        <button
-          type="button"
-          onClick={refresh}
-          className="text-xs font-karla text-zinc-500 hover:text-black cursor-pointer"
-        >
-          {busyMsg || '↻ Refresh'}
-        </button>
+        <div className="flex items-center gap-3">
+          {data.counts.waiting > 0 && (
+            <button
+              type="button"
+              onClick={() =>
+                runAction({ action: 'process_waiting' }, 'Queuing waiting photos...')
+              }
+              className="text-xs font-karla px-2.5 py-1 rounded-full bg-sage/15 text-sage hover:bg-sage hover:text-white transition-colors cursor-pointer"
+            >
+              Process {data.counts.waiting} waiting
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={refresh}
+            className="text-xs font-karla text-zinc-500 hover:text-black cursor-pointer"
+          >
+            {busyMsg || (hasActiveJobs ? '↻ Updating…' : '↻ Refresh')}
+          </button>
+        </div>
       </div>
 
       {/* Tab 1: Who is this? */}
@@ -306,25 +398,191 @@ export default function AdminPhotosClient() {
 
       {/* Tab 2: Seed faces */}
       {tab === 'seed' && (
-        <div className="bg-white rounded-2xl border border-zinc-200 p-6 space-y-4">
-          <div>
-            <h2 className="font-sans text-xl text-black">Seed guest faces ahead of time</h2>
-            <p className="font-karla text-sm text-zinc-600 mt-1">
-              Drop in existing photos of guests in bulk (3–5 recent photos per person). They are grouped in &ldquo;Who is this?&rdquo; so naming a row confirms every face in it. Seed photos never appear in the feed or Photos of me.
-            </p>
+        <div className="space-y-4">
+          <div className="bg-white rounded-2xl border border-zinc-200 p-6 space-y-4">
+            <div>
+              <h2 className="font-sans text-xl text-black">Seed guest faces ahead of time</h2>
+              <p className="font-karla text-sm text-zinc-600 mt-1">
+                Upload existing photos of guests (3–5 clear photos per person) and tag or confirm faces below. Seed photos never appear in the feed or Photos of me.
+              </p>
+            </div>
+            <label className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-black text-white text-sm font-karla cursor-pointer hover:bg-zinc-800">
+              <input
+                type="file"
+                accept="image/*"
+                multiple
+                disabled={seedUploading}
+                onChange={handleSeedUpload}
+                className="hidden"
+              />
+              {seedUploading ? 'Uploading...' : '+ Upload seed photos'}
+            </label>
+            {seedStatus && <p className="font-karla text-sm text-sage">{seedStatus}</p>}
           </div>
-          <label className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-black text-white text-sm font-karla cursor-pointer hover:bg-zinc-800">
-            <input
-              type="file"
-              accept="image/*"
-              multiple
-              disabled={seedUploading}
-              onChange={handleSeedUpload}
-              className="hidden"
-            />
-            {seedUploading ? 'Uploading...' : '+ Upload seed photos'}
-          </label>
-          {seedStatus && <p className="font-karla text-sm text-sage">{seedStatus}</p>}
+
+          {data.seedPhotos.length === 0 ? (
+            <div className="bg-white rounded-2xl border border-zinc-200 p-6 text-center font-karla text-sm text-zinc-500">
+              {data.taggedSeedCount > 0
+                ? `All ${data.taggedSeedCount} seed photo${data.taggedSeedCount === 1 ? '' : 's'} are tagged!`
+                : 'No seed photos uploaded yet.'}
+            </div>
+          ) : (
+            <div className="space-y-4">
+              {data.seedPhotos.map((seed) => {
+                const isProcessing =
+                  seed.faceStatus === 'waiting' || seed.faceStatus === 'processing'
+                return (
+                  <div
+                    key={seed.id}
+                    className="bg-white rounded-2xl border border-zinc-200 p-4 space-y-3"
+                  >
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-3 min-w-0">
+                        {seed.photoUrl ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img
+                            src={seed.photoUrl}
+                            alt={seed.filename}
+                            className="w-12 h-12 rounded-lg object-cover bg-zinc-100 shrink-0"
+                          />
+                        ) : (
+                          <div className="w-12 h-12 rounded-lg bg-zinc-100 shrink-0" />
+                        )}
+                        <div className="min-w-0">
+                          <p className="font-karla text-sm font-medium text-black truncate">
+                            {seed.filename}
+                          </p>
+                          <p className="font-karla text-xs text-zinc-500">
+                            {isProcessing
+                              ? 'Detecting faces…'
+                              : seed.faceStatus === 'failed'
+                                ? `Failed: ${seed.faceLastError ?? 'unknown error'}`
+                                : seed.totalFaces === 0
+                                  ? '0 faces detected — try a clearer photo or delete this one'
+                                  : `${seed.untaggedFaces.length} face${seed.untaggedFaces.length === 1 ? '' : 's'} left to tag${seed.taggedNames.length > 0 ? ` · tagged: ${seed.taggedNames.join(', ')}` : ''}`}
+                          </p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          runAction({ action: 'delete_seed', mediaId: seed.id }, 'Deleting seed photo...')
+                        }
+                        className="text-xs font-karla text-zinc-400 hover:text-red-600 shrink-0 cursor-pointer"
+                      >
+                        Delete
+                      </button>
+                    </div>
+
+                    {seed.untaggedFaces.length > 0 && (
+                      <div className="space-y-2.5 pt-2 border-t border-zinc-100">
+                        {seed.untaggedFaces.map((face) => {
+                          const query = (seedSearchByFace[face.id] ?? '').toLowerCase().trim()
+                          const matches = query
+                            ? data.guests
+                                .filter((g) => g.name.toLowerCase().includes(query))
+                                .slice(0, 5)
+                            : []
+
+                          return (
+                            <div
+                              key={face.id}
+                              className="flex items-center gap-3 p-3 rounded-xl bg-zinc-50 border border-zinc-200/70"
+                            >
+                              <FaceCropThumbBox
+                                photoUrl={face.photoUrl}
+                                boxX={face.boxX}
+                                boxY={face.boxY}
+                                boxW={face.boxW}
+                                boxH={face.boxH}
+                                className="w-16 h-16 rounded-xl"
+                              />
+                              <div className="flex-1 min-w-0 space-y-1.5">
+                                {face.suggestedGuestId && face.suggestedGuestName ? (
+                                  <>
+                                    <p className="font-karla text-sm text-black">
+                                      Is this <strong>{face.suggestedGuestName}</strong>?
+                                    </p>
+                                    <div className="flex flex-wrap gap-2">
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          handleSeedTagFace(seed.id, face.id, face.suggestedGuestId!)
+                                        }
+                                        className="px-3 py-1 rounded-lg bg-sage text-white text-xs font-karla font-medium cursor-pointer"
+                                      >
+                                        Yes
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          handleSeedDeclineFace(face.id, face.suggestedGuestId!)
+                                        }
+                                        className="px-3 py-1 rounded-lg bg-white border border-zinc-200 text-xs font-karla text-zinc-700 cursor-pointer"
+                                      >
+                                        No
+                                      </button>
+                                    </div>
+                                  </>
+                                ) : (
+                                  <>
+                                    <input
+                                      type="text"
+                                      value={seedSearchByFace[face.id] ?? ''}
+                                      onChange={(e) =>
+                                        setSeedSearchByFace((prev) => ({
+                                          ...prev,
+                                          [face.id]: e.target.value,
+                                        }))
+                                      }
+                                      placeholder="Who is this? Type a name..."
+                                      className="w-full px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-white font-karla text-xs text-black"
+                                    />
+                                    {matches.length > 0 && (
+                                      <div className="flex flex-wrap gap-1.5">
+                                        {matches.map((g) => (
+                                          <button
+                                            key={g.id}
+                                            type="button"
+                                            onClick={() => handleSeedTagFace(seed.id, face.id, g.id)}
+                                            className="px-2.5 py-1 rounded-full bg-white border border-sage text-xs font-karla text-black hover:bg-sage hover:text-white cursor-pointer"
+                                          >
+                                            {g.name}
+                                          </button>
+                                        ))}
+                                      </div>
+                                    )}
+                                  </>
+                                )}
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  runAction(
+                                    { action: 'dismiss_face', faceId: face.id },
+                                    'Ignoring face...'
+                                  )
+                                }
+                                className="text-xs font-karla text-zinc-400 hover:text-black shrink-0 cursor-pointer"
+                              >
+                                Ignore
+                              </button>
+                            </div>
+                          )
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )
+              })}
+
+              {data.taggedSeedCount > 0 && (
+                <p className="text-xs font-karla text-zinc-400 text-center">
+                  {data.taggedSeedCount} seed photo{data.taggedSeedCount === 1 ? '' : 's'} already fully tagged.
+                </p>
+              )}
+            </div>
+          )}
         </div>
       )}
 
