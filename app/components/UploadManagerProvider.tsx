@@ -32,10 +32,11 @@ async function uploadVideoToR2Multipart(file: File): Promise<{
     }),
   })
   if (!startRes.ok) throw new Error('Could not start video upload')
-  const { mediaId, r2Key, uploadId, partSize } = (await startRes.json()) as {
+  const { mediaId, r2Key, uploadId, multipartTicket, partSize } = (await startRes.json()) as {
     mediaId: string
     r2Key: string
     uploadId: string
+    multipartTicket: string
     partSize: number
   }
 
@@ -58,7 +59,7 @@ async function uploadVideoToR2Multipart(file: File): Promise<{
             const urlRes = await fetch('/api/feed/video-upload/part-url', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ r2Key, uploadId, partNumber }),
+              body: JSON.stringify({ mediaId, r2Key, uploadId, multipartTicket, partNumber }),
             })
             if (!urlRes.ok) throw new Error('Could not sign part URL')
             const { uploadUrl } = (await urlRes.json()) as { uploadUrl: string }
@@ -86,7 +87,7 @@ async function uploadVideoToR2Multipart(file: File): Promise<{
     const completeRes = await fetch('/api/feed/video-upload/complete', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ mediaId, r2Key, uploadId, parts }),
+      body: JSON.stringify({ mediaId, r2Key, uploadId, multipartTicket, parts }),
     })
     if (!completeRes.ok) throw new Error('Could not finalize video upload')
     return (await completeRes.json()) as {
@@ -100,7 +101,7 @@ async function uploadVideoToR2Multipart(file: File): Promise<{
     await fetch('/api/feed/video-upload/complete', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ r2Key, uploadId, abort: true }),
+      body: JSON.stringify({ mediaId, r2Key, uploadId, multipartTicket, abort: true }),
     }).catch(() => {})
     throw err
   }

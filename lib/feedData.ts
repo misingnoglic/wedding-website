@@ -253,30 +253,38 @@ export async function loadFeedPosts(options: FeedFilterOptions): Promise<{
         signOptionalUrl(profileKey),
         Promise.all(
           post.media.map(async (m): Promise<FeedMediaItem> => {
-            const thumbKey = m.r2ThumbKey ?? m.r2DisplayKey ?? m.r2OriginalKey
-            const displayKey = m.r2DisplayKey ?? m.r2FullKey ?? m.r2OriginalKey
+            const isVideo = m.kind === 'video'
+            const thumbKey = isVideo ? m.r2ThumbKey : (m.r2ThumbKey ?? m.r2DisplayKey ?? m.r2OriginalKey)
+            const displayKey = isVideo ? m.r2DisplayKey : (m.r2DisplayKey ?? m.r2FullKey ?? m.r2OriginalKey)
             const fullKey = m.r2FullKey ?? m.r2OriginalKey
             const [thumbUrl, displayUrl, fullUrl] = await Promise.all([
               signOptionalUrl(thumbKey),
               signOptionalUrl(displayKey),
-              signOptionalUrl(fullKey, m.originalFilename ?? `wedding-${m.id}.jpg`),
+              signOptionalUrl(
+                fullKey,
+                m.originalFilename ?? `wedding-${m.id}.${isVideo ? 'mp4' : 'jpg'}`
+              ),
             ])
             const muxPlaybackToken = m.muxPlaybackId
               ? signMuxToken(m.muxPlaybackId, 'v')
               : null
             const muxThumbToken = m.muxPlaybackId
-              ? signMuxToken(m.muxPlaybackId, 't')
+              ? signMuxToken(m.muxPlaybackId, 't', 60 * 60 * 6, { width: 640 })
               : null
+            // Signed Mux image URLs reject extra query params next to ?token=,
+            // so width=640 is embedded inside muxThumbToken when signing is enabled.
             const videoPosterUrl =
-              m.kind === 'video' && m.muxPlaybackId
-                ? `https://image.mux.com/${m.muxPlaybackId}/thumbnail.jpg?width=640${muxThumbToken ? `&token=${muxThumbToken}` : ''}`
+              isVideo && m.muxPlaybackId
+                ? muxThumbToken
+                  ? `https://image.mux.com/${m.muxPlaybackId}/thumbnail.jpg?token=${muxThumbToken}`
+                  : `https://image.mux.com/${m.muxPlaybackId}/thumbnail.jpg?width=640`
                 : null
 
             return {
               id: m.id,
               kind: m.kind,
-              thumbUrl: thumbUrl ?? videoPosterUrl,
-              displayUrl: displayUrl ?? videoPosterUrl,
+              thumbUrl: isVideo ? (videoPosterUrl ?? thumbUrl) : thumbUrl,
+              displayUrl: isVideo ? (videoPosterUrl ?? displayUrl) : displayUrl,
               fullUrl,
               muxPlaybackId: m.muxPlaybackId,
               muxPlaybackToken,

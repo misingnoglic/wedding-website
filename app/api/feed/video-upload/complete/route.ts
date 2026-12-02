@@ -6,7 +6,7 @@ import {
   signR2ViewUrl,
 } from '@/lib/r2'
 import { createMuxAssetFromR2Url } from '@/lib/mux'
-import { signUploadTicket } from '@/lib/uploadTicket'
+import { signUploadTicket, verifyUploadTicket } from '@/lib/uploadTicket'
 
 export async function POST(req: Request) {
   const session = await getOptionalSessionIdentity()
@@ -18,12 +18,25 @@ export async function POST(req: Request) {
     mediaId?: string
     r2Key?: string
     uploadId?: string
+    multipartTicket?: string
     abort?: boolean
     parts?: Array<{ PartNumber: number; ETag: string }>
   } | null
 
-  if (!body?.r2Key || !body.r2Key.startsWith('media/v_') || !body.uploadId) {
+  if (!body?.mediaId || !body?.r2Key || !body.r2Key.startsWith('media/v_') || !body.uploadId) {
     return NextResponse.json({ error: 'Invalid multipart completion payload' }, { status: 400 })
+  }
+
+  if (
+    !verifyUploadTicket(body.multipartTicket, {
+      familyId: session.familyId,
+      mediaId: body.mediaId,
+      r2Key: body.r2Key,
+      kind: 'video_multipart',
+      uploadId: body.uploadId,
+    })
+  ) {
+    return NextResponse.json({ error: 'Invalid or expired multipart authorization' }, { status: 403 })
   }
 
   if (body.abort) {
@@ -31,8 +44,8 @@ export async function POST(req: Request) {
     return NextResponse.json({ aborted: true })
   }
 
-  if (!body.mediaId || !Array.isArray(body.parts) || body.parts.length === 0) {
-    return NextResponse.json({ error: 'Missing mediaId or parts' }, { status: 400 })
+  if (!Array.isArray(body.parts) || body.parts.length === 0) {
+    return NextResponse.json({ error: 'Missing parts' }, { status: 400 })
   }
 
   try {
@@ -48,6 +61,8 @@ export async function POST(req: Request) {
       mediaId: body.mediaId,
       r2Key: body.r2Key,
       kind: 'video',
+      muxAssetId,
+      muxPlaybackId,
     })
 
     return NextResponse.json({

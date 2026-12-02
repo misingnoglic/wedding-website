@@ -3,6 +3,7 @@ import { NextResponse } from 'next/server'
 import { getOptionalSessionIdentity } from '@/lib/auth'
 import { mediaOriginalKey, startR2MultipartUpload } from '@/lib/r2'
 import { inferExtensionFromMimeOrName } from '@/lib/feedEvents'
+import { signUploadTicket } from '@/lib/uploadTicket'
 
 const PART_SIZE_BYTES = 10 * 1024 * 1024 // 10 MB per resumable chunk
 
@@ -27,7 +28,20 @@ export async function POST(req: Request) {
 
   try {
     const uploadId = await startR2MultipartUpload(r2Key, mimeType)
-    return NextResponse.json({ mediaId, r2Key, uploadId, partSize: PART_SIZE_BYTES })
+    const multipartTicket = signUploadTicket({
+      familyId: session.familyId,
+      mediaId,
+      r2Key,
+      kind: 'video_multipart',
+      uploadId,
+    })
+    return NextResponse.json({
+      mediaId,
+      r2Key,
+      uploadId,
+      multipartTicket,
+      partSize: PART_SIZE_BYTES,
+    })
   } catch (error) {
     console.error('Failed to start R2 multipart video upload:', error)
     return NextResponse.json({ error: 'Could not start video upload.' }, { status: 500 })

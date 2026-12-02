@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { getOptionalSessionIdentity } from '@/lib/auth'
 import { deleteR2Objects } from '@/lib/r2'
+import { deleteMuxAsset } from '@/lib/mux'
 import { isWeddingEvent } from '@/lib/feedEvents'
 
 export async function PATCH(
@@ -65,7 +66,13 @@ export async function DELETE(
     include: {
       postedBy: { select: { familyId: true } },
       media: {
-        select: { r2OriginalKey: true, r2FullKey: true, r2DisplayKey: true, r2ThumbKey: true },
+        select: {
+          r2OriginalKey: true,
+          r2FullKey: true,
+          r2DisplayKey: true,
+          r2ThumbKey: true,
+          muxAssetId: true,
+        },
       },
     },
   })
@@ -84,9 +91,16 @@ export async function DELETE(
     m.r2DisplayKey,
     m.r2ThumbKey,
   ])
-  await deleteR2Objects(keys).catch((err) => {
-    console.error('Failed to clean up R2 objects after post delete:', err)
-  })
+  const muxAssetIds = post.media
+    .map((m) => m.muxAssetId)
+    .filter((id): id is string => Boolean(id))
+
+  await Promise.all([
+    deleteR2Objects(keys).catch((err) => {
+      console.error('Failed to clean up R2 objects after post delete:', err)
+    }),
+    ...muxAssetIds.map((assetId) => deleteMuxAsset(assetId)),
+  ])
 
   return NextResponse.json({ deleted: true })
 }
