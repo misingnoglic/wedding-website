@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import MuxPlayer from '@mux/mux-player-react'
 import type { FeedFaceItem, FeedMediaItem, FeedTagItem, GuestDirectoryItem } from '@/lib/feedData'
 
@@ -18,6 +18,7 @@ export default function PhotoTagOverlay({
   const [taggingMode, setTaggingMode] = useState(false)
   const [activeFace, setActiveFace] = useState<FeedFaceItem | null>(null)
   const [search, setSearch] = useState('')
+  const searchInputRef = useRef<HTMLInputElement>(null)
   const [undoInfo, setUndoInfo] = useState<{
     mediaId: string
     guestId: string
@@ -134,6 +135,8 @@ export default function PhotoTagOverlay({
                   onClick={() => {
                     setActiveFace(face)
                     setSearch('')
+                    searchInputRef.current?.focus()
+                    searchInputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
                   }}
                   style={{
                     left: `${face.boxX * 100}%`,
@@ -232,12 +235,13 @@ export default function PhotoTagOverlay({
             </button>
           </div>
           <input
+            ref={searchInputRef}
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Search guest name..."
             autoFocus
-            className="w-full px-3 py-1.5 rounded-lg border border-zinc-200 font-karla text-sm text-black"
+            className="w-full px-3 py-1.5 rounded-lg border border-zinc-200 focus:border-sage focus:ring-2 focus:ring-sage/30 focus:outline-none font-karla text-sm text-black"
           />
           <div className="flex flex-wrap gap-1.5">
             {filteredGuests.map((g) => (
