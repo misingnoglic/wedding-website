@@ -324,6 +324,13 @@ export default function UploadManagerProvider({ children }: { children: React.Re
     setActiveBatch(null)
   }, [])
 
+  // Auto-dismiss clean success toasts after 4 seconds (keep errors/partial failures sticky)
+  useEffect(() => {
+    if (!activeBatch || activeBatch.phase !== 'done' || activeBatch.failed > 0) return
+    const timer = setTimeout(() => setActiveBatch(null), 4000)
+    return () => clearTimeout(timer)
+  }, [activeBatch])
+
   const startPhotoTask = useCallback(
     async (item: DraftUploadItem, precomputedHash: string, useOriginal: boolean) => {
       const controller = controllersRef.current.get(item.clientId)
