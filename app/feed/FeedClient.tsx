@@ -609,10 +609,6 @@ export default function FeedClient({
             </button>
           </div>
         )}
-
-        <p className="font-karla text-xs text-zinc-500 bg-zinc-50 rounded-xl px-3.5 py-2.5 border border-zinc-100 leading-relaxed">
-          <strong className="text-zinc-700">Photos here are tagged automatically.</strong> Face recognition matches guests in photos so everyone can find theirs. You can fix or remove a tag anytime. Only logged-in guests can see Photo Feed.
-        </p>
       </form>
 
       {/* Post-upload "What your photos did" & "Who's in this?" */}
