@@ -15,8 +15,8 @@ export default function PhotoTagOverlay({
   onTagAdded: (mediaId: string, tag: FeedTagItem) => void
   onTagRemoved: (mediaId: string, guestId: string, faceId: string | null) => void
 }) {
+  const [taggingMode, setTaggingMode] = useState(false)
   const [activeFace, setActiveFace] = useState<FeedFaceItem | null>(null)
-  const [manualOpen, setManualOpen] = useState(false)
   const [search, setSearch] = useState('')
   const [undoInfo, setUndoInfo] = useState<{
     mediaId: string
@@ -45,7 +45,6 @@ export default function PhotoTagOverlay({
       const data = (await res.json()) as { tag: FeedTagItem }
       onTagAdded(media.id, data.tag)
       setActiveFace(null)
-      setManualOpen(false)
       setSearch('')
       setUndoInfo(null)
     }
@@ -125,40 +124,40 @@ export default function PhotoTagOverlay({
               className="max-h-[68vh] w-auto max-w-full rounded-lg object-contain mx-auto"
             />
           )}
-          {media.faces.map((face) => {
-            const tag = tagByFaceId.get(face.id)
-            return (
-              <button
-                key={face.id}
-                type="button"
-                onClick={() => {
-                  setActiveFace(face)
-                  setManualOpen(false)
-                  setSearch('')
-                }}
-                style={{
-                  left: `${face.boxX * 100}%`,
-                  top: `${face.boxY * 100}%`,
-                  width: `${face.boxW * 100}%`,
-                  height: `${face.boxH * 100}%`,
-                }}
-                className={`absolute rounded-md border-2 transition-colors cursor-pointer ${
-                  activeFace?.id === face.id
-                    ? 'border-sage bg-sage/15'
-                    : tag
-                      ? 'border-white/70 hover:border-sage'
-                      : 'border-amber-300/80 border-dashed hover:border-amber-200'
-                }`}
-                title={tag ? tag.guestName : 'Tap to tag'}
-              >
-                {tag && (
-                  <span className="absolute -bottom-6 left-1/2 -translate-x-1/2 whitespace-nowrap px-2 py-0.5 rounded-full bg-black/75 text-white text-[11px] font-karla">
-                    {tag.guestName}
-                  </span>
-                )}
-              </button>
-            )
-          })}
+          {taggingMode &&
+            media.faces.map((face) => {
+              const tag = tagByFaceId.get(face.id)
+              return (
+                <button
+                  key={face.id}
+                  type="button"
+                  onClick={() => {
+                    setActiveFace(face)
+                    setSearch('')
+                  }}
+                  style={{
+                    left: `${face.boxX * 100}%`,
+                    top: `${face.boxY * 100}%`,
+                    width: `${face.boxW * 100}%`,
+                    height: `${face.boxH * 100}%`,
+                  }}
+                  className={`absolute rounded-md border-2 transition-colors cursor-pointer ${
+                    activeFace?.id === face.id
+                      ? 'border-sage bg-sage/15'
+                      : tag
+                        ? 'border-white/70 hover:border-sage'
+                        : 'border-amber-300/80 border-dashed hover:border-amber-200'
+                  }`}
+                  title={tag ? tag.guestName : 'Tap to tag'}
+                >
+                  {tag && (
+                    <span className="absolute -bottom-6 left-1/2 -translate-x-1/2 whitespace-nowrap px-2 py-0.5 rounded-full bg-black/75 text-white text-[11px] font-karla">
+                      {tag.guestName}
+                    </span>
+                  )}
+                </button>
+              )
+            })}
         </div>
       )}
 
@@ -183,13 +182,15 @@ export default function PhotoTagOverlay({
         <button
           type="button"
           onClick={() => {
-            setManualOpen((v) => !v)
+            setTaggingMode((v) => !v)
             setActiveFace(null)
             setSearch('')
           }}
-          className="px-3 py-1 rounded-full bg-sage text-white text-xs font-karla hover:opacity-90 cursor-pointer"
+          className={`px-3 py-1 rounded-full text-xs font-karla hover:opacity-90 cursor-pointer ${
+            taggingMode ? 'bg-white text-black font-medium' : 'bg-sage text-white'
+          }`}
         >
-          + Tag someone
+          {taggingMode ? 'Done tagging' : '+ Tag someone'}
         </button>
       </div>
 
@@ -208,17 +209,22 @@ export default function PhotoTagOverlay({
       )}
 
       {/* Tag picker popover (for a tapped face OR manual tag-without-face) */}
-      {(activeFace || manualOpen) && (
+      {taggingMode && (
         <div className="mx-auto max-w-sm bg-white rounded-xl p-3.5 text-left space-y-2.5 shadow-xl">
           <div className="flex items-center justify-between">
             <span className="font-sans text-xs uppercase tracking-wider text-zinc-600">
-              {activeFace ? 'Who is this face?' : 'Tag someone in this item'}
+              {activeFace
+                ? 'Who is this face?'
+                : media.faces.length > 0
+                  ? 'Tap a face above, or tag someone'
+                  : 'Tag someone in this item'}
             </span>
             <button
               type="button"
               onClick={() => {
+                setTaggingMode(false)
                 setActiveFace(null)
-                setManualOpen(false)
+                setSearch('')
               }}
               className="text-xs text-zinc-400 hover:text-black cursor-pointer"
             >
