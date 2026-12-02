@@ -34,6 +34,13 @@ function pick(): { label: string; url: string } {
     return { label: "PROD_DATABASE_URL", url };
   }
   if (target) throw new Error(`Unknown PRISMA_TARGET "${target}". The only value is "prod".`);
+  const direct = process.env.DIRECT_URL || process.env.DATABASE_URL_UNPOOLED;
+  if (direct) {
+    return {
+      label: process.env.DIRECT_URL ? "DIRECT_URL" : "DATABASE_URL_UNPOOLED",
+      url: direct,
+    };
+  }
   const url = process.env.DATABASE_URL;
   if (!url) throw new Error("DATABASE_URL isn't set.");
   return { label: "DATABASE_URL", url };
