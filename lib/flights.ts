@@ -1,7 +1,7 @@
 // Which times a flight shows. Each kind of source is stored separately on Flight / FlightReport and
 // combined here when read, so no stored "current times" can drift out of sync.
 import type { FlightDirection } from './flightLookup'
-import { normalizeFlightNumber } from './guestFields'
+import { normalizeFlightDate, normalizeFlightNumber } from './guestFields'
 
 export type TimesSource = 'ADMIN' | 'YOURS' | 'GUESTS' | 'AIRLINE' | 'NONE'
 
@@ -306,3 +306,28 @@ export const addFlightsPrompt = (firstNames: string[], everyone: boolean) =>
   everyone
     ? "Add your flights and they'll show up here."
     : `Add flights for ${new Intl.ListFormat('en').format(firstNames)} and they'll show up here.`
+
+/** A guest's flights as saved: numbers normalized, each date kept only with its number */
+export function flightFields(g: GuestFlightFields): GuestFlightFields {
+  const arrivalFlightNumber = normalizeFlightNumber(g.arrivalFlightNumber)
+  const departureFlightNumber = normalizeFlightNumber(g.departureFlightNumber)
+  return {
+    arrivalFlightNumber,
+    arrivalDate: normalizeFlightDate(g.arrivalDate, arrivalFlightNumber),
+    departureFlightNumber,
+    departureDate: normalizeFlightDate(g.departureDate, departureFlightNumber),
+  }
+}
+
+/** The guests with both flights entered, minus any with the same flights as one before them */
+export function flightCopySources<G extends GuestFlightFields>(guests: G[]) {
+  const key = (g: G) => JSON.stringify(flightFields(g))
+  const sources = guests.filter((g) => normalizeFlightNumber(g.arrivalFlightNumber) && normalizeFlightNumber(g.departureFlightNumber))
+  return sources.filter((g, i) => sources.findIndex((o) => key(o) === key(g)) === i)
+}
+
+/** The itinerary's offer to copy flights to someone missing them, by first name: the question and a button per source */
+export const copyFlightsPrompt = (firstName: string, sourceNames: string[]) => ({
+  question: `${firstName}, same flights as ${new Intl.ListFormat('en', { type: 'disjunction' }).format(sourceNames)}?`,
+  buttons: sourceNames.map((name) => (sourceNames.length === 1 ? `Copy ${name}'s flights` : `Copy ${name}'s`)),
+})

@@ -3,7 +3,7 @@ import { getOptionalSession } from '@/lib/auth'
 import { db } from '@/lib/db'
 import { loadFamilyFlights } from '@/lib/flightData'
 import { flightEvents } from '@/lib/flightEvents'
-import { addFlightsPrompt, missingFlights } from '@/lib/flights'
+import { addFlightsPrompt, copyFlightsPrompt, flightCopySources, missingFlights } from '@/lib/flights'
 import {
     buildAdminItinerary,
     buildItinerary,
@@ -18,6 +18,7 @@ import {
 import { loadItinerary } from '@/lib/itineraryData'
 import LoginForm from '../rsvp/LoginForm'
 import AppLinks from './AppLinks'
+import CopyFlights from './CopyFlights'
 import ItineraryTimeline from './ItineraryTimeline'
 import ViewAsPicker from './ViewAsPicker'
 
@@ -83,6 +84,8 @@ export default async function Itinerary({ searchParams }: { searchParams: Promis
     const firstName = (name: string) => name.split(' ')[0] || name
     // The family's own people on the schedule without flights (not in the admin's "view as")
     const missing = family && !isAdmin ? missingFlights(family.guests.filter((g) => people.some((p) => p.id === g.id))) : []
+    // Family members whose flights the missing people can copy
+    const copySources = family && missing.length ? flightCopySources(family.guests) : []
     let content
     if (isAdmin && !previewing) {
         const guestNames = new Map(
@@ -140,8 +143,12 @@ export default async function Itinerary({ searchParams }: { searchParams: Promis
             )}
 
             {missing.length > 0 && (
-                <div className="w-full max-w-2xl mb-10 p-4 rounded-sm border border-zinc-200 bg-zinc-50 text-left font-karla text-sm text-zinc-600 flex flex-col sm:flex-row sm:items-center gap-3 justify-between">
+                <div className={`w-full max-w-2xl mb-10 p-4 rounded-sm border border-zinc-200 bg-zinc-50 text-left font-karla text-sm text-zinc-600 flex flex-col gap-3 justify-between ${copySources.length ? 'items-start' : 'sm:flex-row sm:items-center'}`}>
                     <span>{addFlightsPrompt(missing.map((g) => firstName(g.name)), missing.length === people.length)}</span>
+                    {copySources.length > 0 && missing.map((g) => {
+                        const { question, buttons } = copyFlightsPrompt(firstName(g.name), copySources.map((s) => firstName(s.name)))
+                        return <CopyFlights key={g.id} guestId={g.id} question={question} sources={copySources.map((s, i) => ({ id: s.id, label: buttons[i] }))} />
+                    })}
                     <Link
                         href={`/rsvp#travel-${missing[0].id}`}
                         className="self-start sm:self-auto shrink-0 px-3 py-1.5 rounded-sm bg-black text-white text-xs font-sans uppercase tracking-wider hover:bg-sage transition-colors"
