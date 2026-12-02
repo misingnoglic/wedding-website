@@ -627,7 +627,7 @@ export default function RecommendationsClient({
 
         {/* Right Interactive Map Column — fills exact remaining viewport height */}
         <div
-          className={`relative w-full flex-1 min-h-0 bg-[#D3E1E5] overflow-hidden ${
+          className={`relative w-full flex-1 min-h-0 bg-[#D7E1D8] overflow-hidden ${
             mobileView === "map" ? "block" : "hidden lg:block"
           }`}
         >
