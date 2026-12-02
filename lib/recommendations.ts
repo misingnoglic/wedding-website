@@ -50,7 +50,7 @@ export const CATEGORIES: Record<CategoryId, CategoryMeta> = {
   },
   beach: {
     id: "beach",
-    label: "Beach Clubs",
+    label: "Beaches and Beach Clubs",
     shortLabel: "Beach",
     glyph: "🏖",
     color: "#4F818C",
