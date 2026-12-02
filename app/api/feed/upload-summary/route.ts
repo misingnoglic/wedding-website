@@ -16,15 +16,33 @@ export async function GET(req: Request) {
     .map((s) => s.trim())
     .filter(Boolean)
     .slice(0, 50)
+  const mineMode = searchParams.get('mine') === '1'
+  const requestedLimit = Number.parseInt(searchParams.get('limit') || '', 10)
 
-  if (mediaIds.length === 0) {
+  if (mediaIds.length === 0 && !mineMode) {
     return NextResponse.json({ done: true, processed: 0, total: 0, foundGuests: [], questions: [] })
   }
+
+  const mediaWhere =
+    mediaIds.length > 0
+      ? { id: { in: mediaIds }, kind: 'photo', post: { hiddenAt: null } }
+      : {
+          kind: 'photo',
+          faceStatus: 'done',
+          post: {
+            hiddenAt: null,
+            ...(session.guestId
+              ? { postedByGuestId: session.guestId }
+              : { postedBy: { familyId: session.familyId } }),
+          },
+        }
 
   const [settings, mediaRows] = await Promise.all([
     db.faceSettings.findUnique({ where: { id: 'default' } }),
     db.media.findMany({
-      where: { id: { in: mediaIds }, kind: 'photo', post: { hiddenAt: null } },
+      where: mediaWhere,
+      orderBy: { createdAt: 'desc' },
+      ...(mediaIds.length === 0 ? { take: 40 } : {}),
       include: {
         tags: {
           include: { guest: { select: { id: true, name: true } } },
@@ -42,7 +60,11 @@ export async function GET(req: Request) {
     }),
   ])
 
-  const maxPeople = settings?.maxPeopleAskedPerUpload ?? 5
+  const defaultLimit = mediaIds.length > 0 ? (settings?.maxPeopleAskedPerUpload ?? 5) : 2
+  const maxPeople =
+    Number.isFinite(requestedLimit) && requestedLimit > 0
+      ? Math.min(requestedLimit, settings?.maxPeopleAskedPerUpload ?? 5)
+      : defaultLimit
   const confirmationsNeeded = settings?.confirmationsNeeded ?? 3
 
   const processed = mediaRows.filter(

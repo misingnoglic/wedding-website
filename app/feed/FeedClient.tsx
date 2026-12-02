@@ -81,6 +81,7 @@ export default function FeedClient({
   // Lightbox state
   const [lightbox, setLightbox] = useState<{ post: FeedPostItem; mediaIndex: number } | null>(null)
   const [recentUploadMediaIds, setRecentUploadMediaIds] = useState<string[]>([])
+  const [dismissedTagPrompt, setDismissedTagPrompt] = useState(false)
 
   // Per-post comment drafts
   const [commentDrafts, setCommentDrafts] = useState<Record<string, string>>({})
@@ -219,6 +220,7 @@ export default function FeedClient({
       onPostCreated: (newPost, mediaIds) => {
         setPosts((prev) => [newPost, ...prev.filter((p) => p.id !== newPost.id)])
         setRecentUploadMediaIds(mediaIds)
+        setDismissedTagPrompt(false)
       },
     })
     if (ok) {
@@ -730,12 +732,15 @@ export default function FeedClient({
         )}
       </form>
 
-      {/* Post-upload "What your photos did" & "Who's in this?" */}
-      {recentUploadMediaIds.length > 0 && (
+      {/* Tag your photos (recent upload or up to 2 untagged faces from your photos on refresh) */}
+      {!dismissedTagPrompt && (
         <WhosInThisPanel
           mediaIds={recentUploadMediaIds}
           guestDirectory={guestDirectory}
-          onDismiss={() => setRecentUploadMediaIds([])}
+          onDismiss={() => {
+            setRecentUploadMediaIds([])
+            setDismissedTagPrompt(true)
+          }}
         />
       )}
 
