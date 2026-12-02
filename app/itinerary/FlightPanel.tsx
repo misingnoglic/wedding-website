@@ -4,7 +4,7 @@ import Link from 'next/link'
 import { useState, useTransition } from 'react'
 import { reportFlightTimes, type ReportTimesInput } from '@/app/actions/flights'
 import type { FlightEventInfo } from '@/lib/flightEvents'
-import { formatDate } from '@/lib/itinerary'
+import { formatDate, isValidDate, isValidTime } from '@/lib/itinerary'
 
 const button =
     'px-3 py-1.5 rounded-sm text-xs font-sans uppercase tracking-wider transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed'
@@ -117,12 +117,24 @@ function TimesForm({
 }) {
     const [times, setTimes] = useState(shownTimes(flight))
     const [otherDay, setOtherDay] = useState(!!times.arriveDate && times.arriveDate !== flight.departDate)
+    const [invalid, setInvalid] = useState<string>()
+
+    // Not a <form>: on the RSVP page this sits inside the RSVP form
+    const submit = () => {
+        const arriveDate = otherDay ? times.arriveDate : ''
+        if (!isValidTime(times.departTime) || !isValidTime(times.arriveTime)) return setInvalid('Enter both times.')
+        if (otherDay && !isValidDate(arriveDate)) return setInvalid('Enter the arrival date.')
+        setInvalid(undefined)
+        onSave({ ...times, arriveDate })
+    }
 
     return (
-        <form
-            onSubmit={(e) => {
+        <div
+            onChange={(e) => e.stopPropagation()}
+            onKeyDown={(e) => {
+                if (e.key !== 'Enter' || !(e.target instanceof HTMLInputElement)) return
                 e.preventDefault()
-                onSave({ ...times, arriveDate: otherDay ? times.arriveDate : '' })
+                submit()
             }}
             className="p-3 rounded-sm bg-zinc-50 border border-zinc-100 space-y-3"
         >
@@ -130,11 +142,11 @@ function TimesForm({
             <div className="grid grid-cols-2 gap-3">
                 <label>
                     <span className={label}>Departs {flight.from}</span>
-                    <input type="time" required value={times.departTime} onChange={(e) => setTimes({ ...times, departTime: e.target.value })} className={input} />
+                    <input type="time" value={times.departTime} onChange={(e) => setTimes({ ...times, departTime: e.target.value })} className={input} />
                 </label>
                 <label>
                     <span className={label}>Lands {flight.to}</span>
-                    <input type="time" required value={times.arriveTime} onChange={(e) => setTimes({ ...times, arriveTime: e.target.value })} className={input} />
+                    <input type="time" value={times.arriveTime} onChange={(e) => setTimes({ ...times, arriveTime: e.target.value })} className={input} />
                 </label>
             </div>
             <label className="flex items-center gap-2 text-xs">
@@ -144,17 +156,18 @@ function TimesForm({
             {otherDay && (
                 <label className="block max-w-48">
                     <span className={label}>Arrival date</span>
-                    <input type="date" required value={times.arriveDate} onChange={(e) => setTimes({ ...times, arriveDate: e.target.value })} className={input} />
+                    <input type="date" value={times.arriveDate} onChange={(e) => setTimes({ ...times, arriveDate: e.target.value })} className={input} />
                 </label>
             )}
+            {invalid && <p className="text-red-600 text-xs">{invalid}</p>}
             <div className="flex gap-2">
-                <button type="submit" disabled={pending} className={primary}>
+                <button type="button" disabled={pending} onClick={submit} className={primary}>
                     {pending ? 'Saving…' : 'Save'}
                 </button>
                 <button type="button" onClick={onCancel} className={secondary}>
                     Cancel
                 </button>
             </div>
-        </form>
+        </div>
     )
 }
