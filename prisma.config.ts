@@ -46,7 +46,23 @@ function pick(): { label: string; url: string } {
   return { label: "DATABASE_URL", url };
 }
 
-const { label, url } = pick();
+// Neon's PgBouncer pooler (`-pooler.`) breaks Prisma's session-level pg_advisory_lock
+// during `prisma migrate deploy`, causing P1002 timeouts. Always use the direct endpoint for CLI.
+function unpoolNeon(rawUrl: string): string {
+  try {
+    const u = new URL(rawUrl);
+    if (u.hostname.endsWith(".neon.tech") && u.hostname.includes("-pooler.")) {
+      u.hostname = u.hostname.replace("-pooler.", ".");
+      u.searchParams.delete("pgbouncer");
+      return u.toString();
+    }
+  } catch {}
+  return rawUrl;
+}
+
+const picked = pick();
+const label = picked.label;
+const url = unpoolNeon(picked.url);
 // Keep schema.prisma's env("DATABASE_URL") pointing at the same database.
 process.env.DATABASE_URL = url;
 
