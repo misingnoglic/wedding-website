@@ -4,7 +4,8 @@ import { revalidatePath } from 'next/cache'
 import { db } from '@/lib/db'
 import { getAuthenticatedAdmin, getOptionalAuthenticatedFamily } from '@/lib/auth'
 import { logAuditEvent } from '@/lib/audit'
-import { refreshFlightAndRecord, reportsWithFamily, toReportRecord } from '@/lib/flightData'
+import { loadFamilyFlights, refreshFlightAndRecord, reportsWithFamily, toReportRecord } from '@/lib/flightData'
+import { rsvpFlight, type RsvpFlight } from '@/lib/flightEvents'
 import { CABO_AIRPORT } from '@/lib/cabo'
 import { addDays } from '@/lib/flightLookup'
 import { departDateOf, flightLabel, resolveFlightTimes, sameFlightTimes } from '@/lib/flights'
@@ -145,6 +146,15 @@ export async function reportFlightTimes(flightId: string, input: ReportTimesInpu
     details: { flightId, guestIds, ...times },
   })
   revalidatePath('/itinerary')
+  revalidatePath('/rsvp')
   revalidatePath('/admin')
   return {}
+}
+
+/** The family's flights for the RSVP form, which polls this while a lookup is running */
+export async function getRsvpFlights(): Promise<RsvpFlight[]> {
+  const family = await getOptionalAuthenticatedFamily()
+  if (!family) return []
+  const guestIds = family.guests.map((g) => g.id)
+  return (await loadFamilyFlights(guestIds)).map((f) => rsvpFlight(f, guestIds))
 }

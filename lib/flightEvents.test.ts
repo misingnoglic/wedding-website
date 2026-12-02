@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { flightEvents, ViewerFlight } from './flightEvents'
+import { flightEvents, flightSummary, rsvpFlight, ViewerFlight } from './flightEvents'
 import { caboTime, resolveFlightTimes } from './flights'
 import { buildItinerary, EntryData, itineraryPeople, Viewer } from './itinerary'
 
@@ -88,8 +88,8 @@ test('no times: the flight number only, and a renumbering hint when the airline 
   const missing = flight({ id: 'as1342', flightNumber: 'AS 1342', apiStatus: 'NOT_FOUND', apiDepartDate: null, apiDepartTime: null, apiArriveDate: null, apiArriveTime: null, originUtcOffset: null, origin: null })
   const [land] = flightEvents([missing], ['amy'])
   assert.deepEqual([land.title, land.description, land.date, land.flight?.time, land.flight?.status], ['Land in Cabo (SJD)', 'AS 1342', '2026-12-10', null, 'ADD'])
-  assert.equal(land.flight?.notFound, "We couldn't find AS 1342 on Thursday, December 10.")
-  assert.equal(flightEvents([{ ...missing, apiStatus: 'PENDING' }], ['amy'])[0].flight?.notFound, null)
+  assert.equal(land.flight?.notFound, true)
+  assert.equal(flightEvents([{ ...missing, apiStatus: 'PENDING' }], ['amy'])[0].flight?.notFound, false)
 })
 
 test('a flight with no known time sorts first in its day and lasts until the day is over', () => {
@@ -177,4 +177,14 @@ test('a declined member’s flight is left out, but their reports still count as
     ['flight-dl595-land', null, 'CONFIRMED'],
     ['welcome', null, null],
   ])
+})
+
+test('the RSVP form sums a flight up in one line, naming a day that differs from the one entered', () => {
+  assert.equal(flightSummary(rsvpFlight(flight(), ['amy'])), 'DL 595 · Leaves LAX 9:05 AM, lands in Cabo 12:25 PM')
+  const redEye = flight({ origin: 'SEA', date: '2026-12-09', apiDepartDate: '2026-12-08', apiDepartTime: '21:55', apiArriveDate: '2026-12-09', apiArriveTime: '02:40' })
+  assert.equal(flightSummary(rsvpFlight(redEye, ['amy'])), 'DL 595 · Leaves SEA 9:55 PM on Dec 8, lands in Cabo 2:40 AM')
+  const out = flight({ direction: 'DEPARTURE', date: '2026-12-13', origin: 'SJD', destination: 'DFW', apiDepartDate: '2026-12-13', apiDepartTime: '13:58', apiArriveDate: '2026-12-13', apiArriveTime: '17:56' })
+  assert.equal(flightSummary(rsvpFlight(out, ['amy'])), 'DL 595 · Leaves Cabo 1:58 PM, lands in DFW 5:56 PM')
+  const overnight = { ...out, destination: 'JFK', apiDepartTime: '23:30', apiArriveDate: '2026-12-14', apiArriveTime: '07:10' }
+  assert.equal(flightSummary(rsvpFlight(overnight, ['amy'])), 'DL 595 · Leaves Cabo 11:30 PM, lands in JFK 7:10 AM on Dec 14')
 })

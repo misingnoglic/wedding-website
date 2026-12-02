@@ -1,8 +1,10 @@
+import { getRsvpFlights } from '@/app/actions/flights'
 import { getAuthenticatedFamily } from '@/lib/auth'
 import RsvpForm from './RsvpForm'
 
 export default async function RsvpPage() {
   const family = await getAuthenticatedFamily('/rsvp')
+  const flights = await getRsvpFlights()
 
   return (
     <div className="w-full max-w-4xl px-4 flex-grow py-8 md:py-12 flex flex-col items-center mx-auto animate-fade-in">
@@ -13,7 +15,7 @@ export default async function RsvpPage() {
         </p>
       </div>
 
-      <RsvpForm family={family} />
+      <RsvpForm family={family} flights={flights} />
     </div>
   )
 }

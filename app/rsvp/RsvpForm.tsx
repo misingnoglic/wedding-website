@@ -1,9 +1,10 @@
 'use client'
 
-import { useTransition, useRef, useState, useEffect } from 'react'
+import { useTransition, useRef, useState, useSyncExternalStore } from 'react'
 import { updateRsvp, logoutFamily } from '@/app/actions/rsvp'
 import { recordSqlInjectionEasterEgg } from '@/app/actions/easterEgg'
 import PushNotificationManager from '@/app/admin/components/PushNotificationManager'
+import type { RsvpFlight } from '@/lib/flightEvents'
 import { formatPhoneNumber } from '@/lib/phone'
 import {
   DIETARY_OPTIONS,
@@ -15,6 +16,7 @@ import {
   splitDietary,
   TITLE_OPTIONS,
 } from '@/lib/guestFields'
+import FlightStatus, { useFlightLookups } from './FlightStatus'
 
 type Guest = {
   id: string
@@ -80,28 +82,26 @@ const travelSignature = (t: TravelFields) => JSON.stringify([
   t.hotelName.trim(),
 ])
 
+const noSubscribe = () => () => {}
+
 const joinNames = (names: string[]) =>
   names.length <= 1 ? names.join('') : `${names.slice(0, -1).join(', ')} & ${names[names.length - 1]}`
 
-export default function RsvpForm({ family }: { family: Family }) {
+export default function RsvpForm({ family, flights: savedFlights }: { family: Family; flights: RsvpFlight[] }) {
   const [isPending, startTransition] = useTransition()
+  const { flights, waiting } = useFlightLookups(savedFlights)
+  const flightOf = (guestId: string, direction: string) =>
+    flights.find((f) => f.direction === direction && f.guestIds.includes(guestId))
   const [state, setState] = useState<{ error?: string, success?: boolean, message?: string } | null>(null)
   const formRef = useRef<HTMLFormElement>(null)
   const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
-  const [showMixupMessage, setShowMixupMessage] = useState(false)
-
-  useEffect(() => {
-    if (typeof window !== 'undefined') {
-      const dismissed = localStorage.getItem('mixupMessageDismissed')
-      if (!dismissed) {
-        setShowMixupMessage(true)
-      }
-    }
-  }, [])
+  const mixupDismissed = useSyncExternalStore(noSubscribe, () => !!localStorage.getItem('mixupMessageDismissed'), () => true)
+  const [mixupDismissedNow, setMixupDismissedNow] = useState(false)
+  const showMixupMessage = !mixupDismissed && !mixupDismissedNow
 
   const dismissMixupMessage = () => {
-    setShowMixupMessage(false)
+    setMixupDismissedNow(true)
     localStorage.setItem('mixupMessageDismissed', 'true')
   }
 
@@ -145,9 +145,9 @@ export default function RsvpForm({ family }: { family: Family }) {
         isAttendingRehearsalDinner: g.isAttendingRehearsalDinner,
         isAttendingWedding: g.isAttendingWedding,
         arrivalFlightNumber: g.arrivalFlightNumber || '',
-        arrivalDate: g.arrivalDate || '2026-12-10',
+        arrivalDate: g.arrivalDate || '',
         departureFlightNumber: g.departureFlightNumber || '',
-        departureDate: g.departureDate || '2026-12-13',
+        departureDate: g.departureDate || '',
         hotelName: g.hotelName || '',
         dietaryType: dietary.type,
         dietaryText: dietary.text,
@@ -179,7 +179,7 @@ export default function RsvpForm({ family }: { family: Family }) {
 
     startTransition(async () => {
       const result = await updateRsvp(null, formData)
-      setState(result as any)
+      setState(result)
     })
   }
 
@@ -191,9 +191,9 @@ export default function RsvpForm({ family }: { family: Family }) {
         isAttendingRehearsalDinner: null,
         isAttendingWedding: null,
         arrivalFlightNumber: '',
-        arrivalDate: '2026-12-10',
+        arrivalDate: '',
         departureFlightNumber: '',
-        departureDate: '2026-12-13',
+        departureDate: '',
         hotelName: '',
         dietaryType: 'None',
         dietaryText: '',
@@ -746,6 +746,15 @@ export default function RsvpForm({ family }: { family: Family }) {
                             <button type="button" onClick={() => adjustDate(guest.id, 'arrivalDate', 1)} className="px-3 py-2 bg-zinc-50 border border-zinc-200 rounded-r-md hover:bg-zinc-100 transition-colors font-mono font-bold text-zinc-600">+</button>
                           </div>
                         </div>
+                        <div className="col-span-1 md:col-span-2 empty:hidden">
+                          <FlightStatus
+                            number={guestState[guest.id].arrivalFlightNumber}
+                            date={guestState[guest.id].arrivalDate}
+                            flight={flightOf(guest.id, 'ARRIVAL')}
+                            waiting={waiting}
+                            saving={isPending}
+                          />
+                        </div>
                         <div>
                           <label className="block text-sm font-medium text-zinc-700 mb-1">Departure Flight Number</label>
                           <input
@@ -774,6 +783,15 @@ export default function RsvpForm({ family }: { family: Family }) {
                             />
                             <button type="button" onClick={() => adjustDate(guest.id, 'departureDate', 1)} className="px-3 py-2 bg-zinc-50 border border-zinc-200 rounded-r-md hover:bg-zinc-100 transition-colors font-mono font-bold text-zinc-600">+</button>
                           </div>
+                        </div>
+                        <div className="col-span-1 md:col-span-2 empty:hidden">
+                          <FlightStatus
+                            number={guestState[guest.id].departureFlightNumber}
+                            date={guestState[guest.id].departureDate}
+                            flight={flightOf(guest.id, 'DEPARTURE')}
+                            waiting={waiting}
+                            saving={isPending}
+                          />
                         </div>
                         <div className="col-span-1 md:col-span-2">
                           <label className="block text-sm font-medium text-zinc-700 mb-1">Hotel Name</label>
