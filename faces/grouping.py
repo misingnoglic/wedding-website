@@ -5,7 +5,7 @@ Kept free of DB/R2 I/O so it can be unit-tested and benchmarked directly.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Iterable
+from typing import Callable, Iterable
 
 import numpy as np
 
@@ -354,6 +354,94 @@ def decide_tag_for_face(
     )
 
 
+def assign_photo_groups_best_first(
+    candidates_by_face: dict[int, list[tuple[str, str | None, float]]],
+    used_group_ids: set[str],
+    existing_guest_ids: set[str],
+    declined_by_face: dict[int, set[str]],
+    complete_link_ok: Callable[[int, str], bool],
+) -> dict[int, str]:
+    """Jointly assign faces in a single photo to existing FaceGroups, closest match first.
+
+    Solves the sibling-steals-group bug: if two faces in the same photo both fall within
+    the grouping cutoff of a person's centroid, the closer face always claims that group
+    first, preventing a higher-quality lookalike/sibling from stealing it.
+    """
+    edges: list[tuple[float, int, str, str | None]] = []
+    for face_idx, candidates in candidates_by_face.items():
+        for gid, guest_id, dist in candidates:
+            edges.append((float(dist), face_idx, gid, guest_id))
+    edges.sort(key=lambda e: e[0])
+
+    assigned: dict[int, str] = {}
+    claimed_groups = set(used_group_ids)
+    claimed_guests = set(existing_guest_ids)
+
+    for _dist, face_idx, gid, guest_id in edges:
+        if face_idx in assigned:
+            continue
+        if gid in claimed_groups:
+            continue
+        if guest_id and (
+            guest_id in claimed_guests
+            or guest_id in declined_by_face.get(face_idx, ())
+        ):
+            continue
+        if not complete_link_ok(face_idx, gid):
+            continue
+        assigned[face_idx] = gid
+        claimed_groups.add(gid)
+        if guest_id:
+            claimed_guests.add(guest_id)
+
+    return assigned
+
+
+def assign_photo_auto_tags_best_first(
+    named_candidates_by_face: dict[int, list[tuple[str, int, float]]],
+    existing_guest_ids: set[str],
+    declined_by_face: dict[int, set[str]],
+    params: GroupingParams = GroupingParams(),
+) -> dict[int, str]:
+    """Jointly assign auto-tags across all faces in a single photo, closest match first.
+
+    For each face we still rank all named guests BEFORE checking existing/declined guests
+    (so an already-tagged #1 match never promotes a #2 sibling), then sort qualifying #1
+    matches across all faces in the photo by ascending cosine distance so the true person
+    always claims their tag before a lookalike/sibling in the same photo can steal it.
+    """
+    qualifying: list[tuple[float, int, str]] = []
+    for face_idx, rows in named_candidates_by_face.items():
+        if not rows:
+            continue
+        best_guest, best_conf, best_dist = rows[0][0], int(rows[0][1]), float(rows[0][2])
+        if (
+            best_guest in existing_guest_ids
+            or best_guest in declined_by_face.get(face_idx, ())
+        ):
+            continue
+        second_dist = float(rows[1][2]) if len(rows) > 1 else 2.0
+        margin = second_dist - best_dist
+        if (
+            best_conf >= params.confirmations_needed
+            and best_dist < params.auto_tag_cutoff
+            and margin >= params.second_best_margin
+        ):
+            qualifying.append((best_dist, face_idx, best_guest))
+
+    qualifying.sort(key=lambda item: item[0])
+
+    tags: dict[int, str] = {}
+    claimed_guests = set(existing_guest_ids)
+    for _dist, face_idx, guest_id in qualifying:
+        if guest_id in claimed_guests:
+            continue
+        tags[face_idx] = guest_id
+        claimed_guests.add(guest_id)
+
+    return tags
+
+
 def regroup_all_faces(
     faces: Iterable[FaceRecord],
     locked_groups: dict[str, GroupState],
@@ -361,8 +449,9 @@ def regroup_all_faces(
 ) -> dict[str, GroupState]:
     """Global regrouping preserving all locked/confirmed faces & cannot-link constraints.
 
-    Processes highest-quality faces first so clean frontal portraits anchor centroids
-    before noisy/flash-lit faces are attached.
+    First matches unlocked faces against existing locked/named groups in ascending distance
+    order (so closer faces always claim a person's group before a same-photo sibling), then
+    processes remaining faces highest-quality first to anchor new clusters cleanly.
     """
     groups: dict[str, GroupState] = {}
     for gid, lg in locked_groups.items():
@@ -381,8 +470,63 @@ def regroup_all_faces(
     unlocked = [f for f in faces if not f.is_locked and f.state != "dismissed"]
     for f in unlocked:
         f.group_id = None
-    # Quality-first ordering prevents early noisy faces from mis-anchoring a cluster
-    unlocked.sort(key=lambda f: (f.state == "grouped", f.quality), reverse=True)
+
+    # Pass 1: best-match-first against pre-existing locked/named groups so closer faces
+    # claim their group before a higher-quality sibling in the same photo can steal it.
+    if groups and unlocked:
+        locked_edges: list[tuple[float, int, str]] = []
+        for idx, face in enumerate(unlocked):
+            cutoff = (
+                params.grouping_cutoff
+                if face.state == "grouped"
+                else params.unsure_join_cutoff
+            )
+            for gid, group in groups.items():
+                if group.kind != "person" or not group.embeddings:
+                    continue
+                if face.media_id in group.media_ids:
+                    continue
+                if group.guest_id and group.guest_id in face.declined_guest_ids:
+                    continue
+                c = group.centroid()
+                if c is None:
+                    continue
+                d = cosine_distance(face.embedding, c)
+                if d < cutoff:
+                    locked_edges.append((d, idx, gid))
+
+        locked_edges.sort(key=lambda e: e[0])
+        for _d, idx, gid in locked_edges:
+            face = unlocked[idx]
+            if face.group_id is not None:
+                continue
+            group = groups[gid]
+            if face.media_id in group.media_ids:
+                continue
+            if group.guest_id and group.guest_id in face.declined_guest_ids:
+                continue
+            # Re-check distance against live centroid + complete-link guard
+            cutoff = (
+                params.grouping_cutoff
+                if face.state == "grouped"
+                else params.unsure_join_cutoff
+            )
+            c = group.centroid()
+            if c is None or cosine_distance(face.embedding, c) >= cutoff:
+                continue
+            max_d = max(cosine_distance(face.embedding, e) for e in group.embeddings)
+            if max_d > params.complete_link_guard:
+                continue
+            group.face_ids.append(face.face_id)
+            group.media_ids.add(face.media_id)
+            group.embeddings.append(face.embedding)
+            group.weights.append(face.quality)
+            face.group_id = gid
+
+    # Pass 2: Quality-first ordering for remaining unassigned faces prevents noisy faces
+    # from mis-anchoring new unnamed clusters.
+    remaining = [f for f in unlocked if f.group_id is None]
+    remaining.sort(key=lambda f: (f.state == "grouped", f.quality), reverse=True)
 
     counter = 0
 
@@ -391,7 +535,7 @@ def regroup_all_faces(
         counter += 1
         return f"regroup_{counter}"
 
-    for face in unlocked:
+    for face in remaining:
         assign_face_to_group(face, groups, params=params, new_group_id_fn=next_id)
 
     # Post-pass agglomerative merge: collapse split groups of the same person

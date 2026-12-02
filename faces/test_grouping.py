@@ -9,6 +9,8 @@ from grouping import (
     GroupingParams,
     assess_face_quality,
     assign_face_to_group,
+    assign_photo_auto_tags_best_first,
+    assign_photo_groups_best_first,
     combine_flip_tta,
     decide_tag_for_face,
     l2_normalize,
@@ -414,6 +416,69 @@ class TestGrouping(unittest.TestCase):
         )
         regroup_all_faces([unsure_face], {"g_named": locked_named})
         self.assertIsNone(unsure_face.group_id)
+
+    def test_same_photo_higher_quality_sibling_cannot_steal_autotag(self):
+        # Face 0 (brother, higher quality so sorted first) is at d=0.49 from Arya;
+        # Face 1 (actual Arya, lower quality) is at d=0.14 from Arya.
+        # Joint best-match-first MUST tag Face 1 as Arya and leave Face 0 untagged.
+        named_candidates = {
+            0: [("guest_arya", 5, 0.49)],
+            1: [("guest_arya", 5, 0.14)],
+        }
+        tags = assign_photo_auto_tags_best_first(
+            named_candidates_by_face=named_candidates,
+            existing_guest_ids=set(),
+            declined_by_face={0: set(), 1: set()},
+        )
+        self.assertEqual(tags, {1: "guest_arya"})
+
+    def test_same_photo_higher_quality_sibling_cannot_steal_group(self):
+        # Face 0 (brother) is at d=0.49 from Arya's group; Face 1 (actual Arya) is at d=0.14.
+        # Joint best-match-first MUST assign Face 1 to g_arya and leave Face 0 unassigned.
+        candidates = {
+            0: [("g_arya", "guest_arya", 0.49)],
+            1: [("g_arya", "guest_arya", 0.14)],
+        }
+        assigned = assign_photo_groups_best_first(
+            candidates_by_face=candidates,
+            used_group_ids=set(),
+            existing_guest_ids=set(),
+            declined_by_face={0: set(), 1: set()},
+            complete_link_ok=lambda _idx, _gid: True,
+        )
+        self.assertEqual(assigned, {1: "g_arya"})
+
+    def test_regroup_higher_quality_sibling_in_same_photo_cannot_steal_locked_group(self):
+        # In regroup_all_faces, if a brother has higher quality than Arya in the same photo
+        # and is at d=0.45 from Arya's locked group while Arya is at d=0.10, Arya must still
+        # claim the locked group and the brother must be placed in a separate group.
+        rng = np.random.default_rng(404)
+        arya_vec = l2_normalize(rng.standard_normal(512).astype(np.float32))
+        orth = l2_normalize(rng.standard_normal(512).astype(np.float32))
+        orth = l2_normalize(orth - float(np.dot(orth, arya_vec)) * arya_vec)
+        # Brother at cosine distance ~0.45 from Arya; Arya at ~0.10
+        brother_vec = l2_normalize(0.55 * arya_vec + np.sqrt(1.0 - 0.55**2) * orth)
+        arya_photo_vec = l2_normalize(0.90 * arya_vec + np.sqrt(1.0 - 0.90**2) * orth)
+
+        locked_arya = GroupState(
+            group_id="g_arya",
+            guest_id="guest_arya",
+            confirmed_media_ids={"seed1", "seed2", "seed3"},
+            face_ids=["f_seed"],
+            media_ids={"seed1"},
+            embeddings=[arya_vec],
+            weights=[1.0],
+            confirmed_embeddings=[arya_vec],
+        )
+        brother_face = FaceRecord(
+            "f_brother", "photo_both", brother_vec, "grouped", quality=0.95
+        )
+        arya_face = FaceRecord(
+            "f_arya", "photo_both", arya_photo_vec, "grouped", quality=0.72
+        )
+        regroup_all_faces([brother_face, arya_face], {"g_arya": locked_arya})
+        self.assertEqual(arya_face.group_id, "g_arya")
+        self.assertNotEqual(brother_face.group_id, "g_arya")
 
 
 if __name__ == "__main__":
