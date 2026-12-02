@@ -374,6 +374,13 @@ export default function UploadManagerProvider({ children }: { children: React.Re
         await putWithRetry(uploadUrl, readyPhoto.blob, readyPhoto.mimeType, controller.signal)
         if (controller.signal.aborted) return
 
+        // Fire-and-forget stateless face pre-compute (warms Python & caches embeddings in Redis)
+        fetch('/api/feed/precompute-faces', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ mediaId, r2Key, uploadTicket }),
+        }).catch(() => {})
+
         updateItem(item.clientId, {
           status: 'ready',
           progress: 100,
