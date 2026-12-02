@@ -1,7 +1,7 @@
 // A family's flights as itinerary events (generated, not ItineraryEntry rows). Pure, so the page and
 // the tests share it.
 import { departDateOf, landingDateOf, resolveFlightTimes, sameFlightTimes, type FlightRecord, type ReportRecord } from './flights'
-import { formatDate, formatTime, type VisibleEvent } from './itinerary'
+import { formatTime, type VisibleEvent } from './itinerary'
 
 export interface ViewerFlight extends FlightRecord {
   id: string
@@ -30,9 +30,11 @@ export interface FlightEventInfo {
   /** The flight's last event, which carries its status and the questions */
   main: boolean
   confirmations: number // families whose reports match the times shown
-  notFound: string | null
-  from: string
-  to: string
+  notFound: boolean // the airline data doesn't know the flight and nobody has given times
+  flightNumber: string
+  date: string // as the guest entered it: the landing date for arrivals, the takeoff date for departures
+  from: string | null // null when the airline data doesn't know the airport
+  to: string | null
   departDate: string
   departTime: string | null
   arriveDate: string | null
@@ -49,7 +51,7 @@ function inCabo(date: string, time: string, utcOffset: number) {
 }
 
 /** "2026-12-08" -> "Dec 8" */
-const shortDate = (d: string) =>
+export const shortDate = (d: string) =>
   new Date(`${d}T12:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })
 
 function statusFor(flight: ViewerFlight, familyGuestIds: string[]) {
@@ -63,6 +65,29 @@ function statusFor(flight: ViewerFlight, familyGuestIds: string[]) {
   return { times, status: agrees ? ('CONFIRMED' as const) : ('YOURS' as const) }
 }
 
+/** Where a flight stands for the family: its times and status, without its place on the itinerary */
+export function flightInfo(flight: ViewerFlight, familyGuestIds: string[]): FlightEventInfo {
+  const { times, status } = statusFor(flight, familyGuestIds)
+  const arrival = flight.direction === 'ARRIVAL'
+  return {
+    flightId: flight.id,
+    time: null,
+    zone: null,
+    status,
+    main: false,
+    confirmations: times.confirmations,
+    notFound: flight.apiStatus === 'NOT_FOUND' && times.source === 'NONE',
+    flightNumber: flight.flightNumber,
+    date: flight.date,
+    from: flight.origin ?? (arrival ? null : 'SJD'),
+    to: flight.destination ?? (arrival ? 'SJD' : null),
+    departDate: departDateOf(flight),
+    departTime: times.departTime,
+    arriveDate: times.arriveDate,
+    arriveTime: times.arriveTime,
+  }
+}
+
 /**
  * Events for each flight the family is on: an arrival departs its origin (on the origin's clock) and
  * lands in Cabo; a departure leaves Cabo. startTime is in Cabo time for sorting. A takeoff elsewhere
@@ -71,29 +96,11 @@ function statusFor(flight: ViewerFlight, familyGuestIds: string[]) {
  */
 export function flightEvents(flights: ViewerFlight[], familyGuestIds: string[]): VisibleEvent[] {
   return flights.flatMap((flight) => {
-    const { times, status } = statusFor(flight, familyGuestIds)
+    const info = flightInfo(flight, familyGuestIds)
     const arrival = flight.direction === 'ARRIVAL'
-    const departDate = departDateOf(flight)
+    const { departDate } = info
     const from = flight.origin ?? (arrival ? null : 'SJD')
     const to = flight.destination ?? (arrival ? 'SJD' : null)
-    const info: FlightEventInfo = {
-      flightId: flight.id,
-      time: null,
-      zone: null,
-      status,
-      main: false,
-      confirmations: times.confirmations,
-      notFound:
-        flight.apiStatus === 'NOT_FOUND' && times.source === 'NONE'
-          ? `We couldn't find ${flight.flightNumber} on ${formatDate(flight.date)}.`
-          : null,
-      from: from ?? 'origin',
-      to: to ?? 'destination',
-      departDate,
-      departTime: times.departTime,
-      arriveDate: times.arriveDate,
-      arriveTime: times.arriveTime,
-    }
     const event = (key: string, title: string, description: string, date: string, time: string | null, more: Partial<FlightEventInfo> = {}): VisibleEvent => ({
       id: `flight-${flight.id}-${key}`,
       title,
@@ -112,22 +119,51 @@ export function flightEvents(flights: ViewerFlight[], familyGuestIds: string[]):
     })
 
     if (!arrival) {
-      const landing = times.arriveTime
-        ? `, landing ${formatTime(times.arriveTime)} ${to ?? 'local'} time${times.arriveDate && times.arriveDate !== departDate ? ` on ${shortDate(times.arriveDate)}` : ''}`
+      const landing = info.arriveTime
+        ? `, landing ${formatTime(info.arriveTime)} ${to ?? 'local'} time${info.arriveDate && info.arriveDate !== departDate ? ` on ${shortDate(info.arriveDate)}` : ''}`
         : ''
-      return [event('leave', '✈ Leave Cabo', `${flight.flightNumber}${to ? ` to ${to}` : ''}${landing}`, flight.date, times.departTime, { main: true })]
+      return [event('leave', '✈ Leave Cabo', `${flight.flightNumber}${to ? ` to ${to}` : ''}${landing}`, flight.date, info.departTime, { main: true })]
     }
 
-    const landDate = landingDateOf(flight, times)
-    const land = event('land', 'Land in Cabo (SJD)', `${flight.flightNumber}${from ? ` from ${from}` : ''}`, landDate, times.arriveTime, { main: true })
-    if (!times.departTime) return [land]
+    const landDate = landingDateOf(flight, info)
+    const land = event('land', 'Land in Cabo (SJD)', `${flight.flightNumber}${from ? ` from ${from}` : ''}`, landDate, info.arriveTime, { main: true })
+    if (!info.departTime) return [land]
 
     const at =
       flight.originUtcOffset !== null
-        ? inCabo(departDate, times.departTime, flight.originUtcOffset)
-        : { date: departDate, time: departDate === landDate && times.arriveTime ? times.arriveTime : times.departTime }
+        ? inCabo(departDate, info.departTime, flight.originUtcOffset)
+        : { date: departDate, time: departDate === landDate && info.arriveTime ? info.arriveTime : info.departTime }
     const zone = `${from ?? 'local'} time${at.date !== departDate ? `, ${shortDate(departDate)}` : ''}`
-    const depart = event('depart', `✈ Depart ${from ?? 'for Cabo'}`, `${flight.flightNumber} to Cabo (SJD)`, at.date, at.time, { time: times.departTime, zone })
+    const depart = event('depart', `✈ Depart ${from ?? 'for Cabo'}`, `${flight.flightNumber} to Cabo (SJD)`, at.date, at.time, { time: info.departTime, zone })
     return [depart, land]
   })
+}
+
+/** A flight as the RSVP form shows it under a guest's flight fields */
+export interface RsvpFlight extends FlightEventInfo {
+  direction: string
+  apiStatus: string
+  guestIds: string[]
+}
+
+export const rsvpFlight = (flight: ViewerFlight, familyGuestIds: string[]): RsvpFlight => ({
+  ...flightInfo(flight, familyGuestIds),
+  main: true,
+  direction: flight.direction,
+  apiStatus: flight.apiStatus,
+  guestIds: flight.guestIds,
+})
+
+/**
+ * "AS 1326 · Leaves LAX 8:00 AM, lands in Cabo 11:31 AM", naming the day of a takeoff or landing
+ * that isn't on the date the guest entered
+ */
+export function flightSummary(f: RsvpFlight) {
+  const arrival = f.direction === 'ARRIVAL'
+  const on = (date: string) => (date === f.date ? '' : ` on ${shortDate(date)}`)
+  const at = (place: string | null) => (place ? `${place} ` : '')
+  const leaves = f.departTime && `leaves ${at(arrival ? f.from : 'Cabo')}${formatTime(f.departTime)}${on(f.departDate)}`
+  const lands = f.arriveTime && `lands ${at(arrival ? 'in Cabo' : f.to && `in ${f.to}`)}${formatTime(f.arriveTime)}${on(f.arriveDate ?? f.departDate)}`
+  const times = [leaves, lands].filter(Boolean).join(', ')
+  return `${f.flightNumber} · ${times.charAt(0).toUpperCase()}${times.slice(1)}`
 }

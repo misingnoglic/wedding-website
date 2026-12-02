@@ -4,10 +4,11 @@ import { revalidatePath } from 'next/cache'
 import { db } from '@/lib/db'
 import { getAuthenticatedAdmin, getOptionalAuthenticatedFamily } from '@/lib/auth'
 import { logAuditEvent } from '@/lib/audit'
-import { refreshFlightAndRecord, reportsWithFamily, toReportRecord } from '@/lib/flightData'
+import { linkGuestFlights, loadFamilyFlights, lookUpFlightsAfterResponse, refreshFlightAndRecord, reportsWithFamily, toReportRecord } from '@/lib/flightData'
+import { rsvpFlight, type RsvpFlight } from '@/lib/flightEvents'
 import { CABO_AIRPORT } from '@/lib/cabo'
 import { addDays } from '@/lib/flightLookup'
-import { departDateOf, flightLabel, resolveFlightTimes, sameFlightTimes } from '@/lib/flights'
+import { departDateOf, flightFields, flightLabel, hasBothFlights, hasNoFlights, resolveFlightTimes, sameFlightTimes } from '@/lib/flights'
 import { isValidDate, isValidTime } from '@/lib/itinerary'
 
 type Result = { error?: string; message?: string }
@@ -112,6 +113,7 @@ export async function reportFlightTimes(flightId: string, input: ReportTimesInpu
   if (!flight || !guests.length) return { error: 'That flight is no longer on your RSVP.' }
   if (flight.adminDepartTime || flight.adminArriveTime) {
     revalidatePath('/itinerary')
+    revalidatePath('/rsvp')
     return { error: "The hosts have already confirmed this flight's times." }
   }
 
@@ -145,6 +147,51 @@ export async function reportFlightTimes(flightId: string, input: ReportTimesInpu
     details: { flightId, guestIds, ...times },
   })
   revalidatePath('/itinerary')
+  revalidatePath('/rsvp')
   revalidatePath('/admin')
   return {}
+}
+
+/**
+ * Copies one guest's flights (not their hotel) to another guest of the family, from the itinerary.
+ * An admin impersonating the family can do it too, as on the RSVP form.
+ */
+export async function copyGuestFlights(sourceGuestId: string, targetGuestId: string): Promise<Result> {
+  const family = await getOptionalAuthenticatedFamily()
+  if (!family) return { error: 'Please log in again.' }
+
+  const source = family.guests.find((g) => g.id === sourceGuestId)
+  const target = family.guests.find((g) => g.id === targetGuestId)
+  if (!source || !target || source === target) return { error: 'That guest is no longer on your RSVP.' }
+  if (!hasNoFlights(target)) return { error: `${target.name} already has a flight. Change it on your RSVP.` }
+  if (!hasBothFlights(source)) return { error: `${source.name} hasn't added both flights yet.` }
+  const flights = flightFields(source)
+
+  const flightsToLookUp = await db.$transaction(async (tx) => {
+    await tx.guest.update({ where: { id: target.id }, data: flights })
+    return linkGuestFlights(tx, target.id, flights)
+  })
+  lookUpFlightsAfterResponse(flightsToLookUp)
+
+  const change = `${target.name} (arrival: ${flights.arrivalFlightNumber} (${flights.arrivalDate}), departure: ${flights.departureFlightNumber} (${flights.departureDate}), copied from ${source.name})`
+  await logAuditEvent({
+    familyId: family.id,
+    actorType: family.isAdmin ? 'ADMIN' : 'GUEST',
+    actorName: family.name,
+    eventType: 'RSVP_UPDATED',
+    description: `${family.name}: ${change}`,
+    details: JSON.stringify({ changes: [change], updatedAt: new Date().toISOString() }),
+  })
+  revalidatePath('/itinerary')
+  revalidatePath('/rsvp')
+  revalidatePath('/admin')
+  return {}
+}
+
+/** The family's flights for the RSVP form, which polls this while a lookup is running */
+export async function getRsvpFlights(): Promise<RsvpFlight[]> {
+  const family = await getOptionalAuthenticatedFamily()
+  if (!family) return []
+  const guestIds = family.guests.map((g) => g.id)
+  return (await loadFamilyFlights(guestIds)).map((f) => rsvpFlight(f, guestIds))
 }

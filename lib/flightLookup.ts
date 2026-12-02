@@ -3,6 +3,7 @@
 // Server only: reads OAG_FLIGHT_INFO_PRIMARY_KEY and FLIGHTAWARE_API_KEY.
 
 import { CABO_AIRPORT, CABO_TZ, utcToLocal } from './cabo'
+import { splitFlightNumber } from './guestFields'
 
 export type FlightDirection = 'ARRIVAL' | 'DEPARTURE'
 export type ApiSource = 'OAG' | 'FLIGHTAWARE'
@@ -31,12 +32,6 @@ export interface LookupResult {
 }
 
 type ProviderAnswer = { ok: true; legs: FlightLeg[] } | { ok: false; error: string }
-
-/** "AA 1304" → { carrier: 'AA', number: '1304' }; null when it isn't an airline code + number */
-export function splitFlightNumber(flightNumber: string) {
-  const match = flightNumber.toUpperCase().replace(/\s+/g, '').match(/^([A-Z]{2,3}|[A-Z][0-9]|[0-9][A-Z])(\d{1,4})[A-Z]?$/)
-  return match ? { carrier: match[1], number: String(Number(match[2])) } : null
-}
 
 const joinFlightNumber = (carrier: string, number: string | number) => `${carrier} ${Number(number)}`
 

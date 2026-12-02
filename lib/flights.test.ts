@@ -1,12 +1,17 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  addFlightsPrompt,
   airlineChanges,
   attentionReasons,
   BoardFlight,
   conflictingReports,
+  copyFlightsPrompt,
+  flightCopySources,
   flightLinksStale,
+  missingFlights,
   flightTargets,
+  hasNoFlights,
   FlightRecord,
   originUtcOffset,
   ReportRecord,
@@ -283,4 +288,64 @@ test('airlineChanges', () => {
     airlineChanges({ ...found, apiStatus: 'PENDING', apiDepartTime: null, apiArriveTime: null }, found),
     'status PENDING → FOUND, departure time none → 08:50, arrival time none → 10:53'
   )
+})
+
+test('missingFlights: anyone without an arrival or a departure number; hasNoFlights: without either', () => {
+  const guest = (name: string, arrivalFlightNumber: string | null, departureFlightNumber: string | null) => ({ name, arrivalFlightNumber, departureFlightNumber })
+  const family = [guest('Amy', 'DL 595', 'DL 1848'), guest('Ben', 'DL 595', null), guest('Cleo', null, null), guest('Dan', ' ', 'AS 1343')]
+  assert.deepEqual(missingFlights(family).map((g) => g.name), ['Ben', 'Cleo', 'Dan'])
+  assert.deepEqual(missingFlights([family[0]]), [])
+  assert.deepEqual(missingFlights(family).filter(hasNoFlights).map((g) => g.name), ['Cleo'])
+})
+
+test('addFlightsPrompt names who is missing unless it is everyone', () => {
+  assert.equal(addFlightsPrompt(['Cleo', 'Ben'], true), "Add your flights and they'll show up here.")
+  assert.equal(addFlightsPrompt(['Cleo'], false), "Add flights for Cleo and they'll show up here.")
+  assert.equal(addFlightsPrompt(['Cleo', 'Ben'], false), "Add flights for Cleo and Ben and they'll show up here.")
+  assert.equal(addFlightsPrompt(['Cleo', 'Ben', 'Dan'], false), "Add flights for Cleo, Ben, and Dan and they'll show up here.")
+})
+
+test('flightCopySources and copyFlightsPrompt: one source', () => {
+  const amy = { name: 'Amy', arrivalFlightNumber: 'DL 595', arrivalDate: '2026-12-10', departureFlightNumber: 'DL 1848', departureDate: '2026-12-13' }
+  const ben = { name: 'Ben', arrivalFlightNumber: null, arrivalDate: null, departureFlightNumber: null, departureDate: null }
+  const sources = flightCopySources([amy, ben])
+  assert.deepEqual(sources, [amy])
+  assert.deepEqual(copyFlightsPrompt('Ben', sources.map((s) => s.name)), {
+    question: 'Ben, same flights as Amy?',
+    buttons: ["Copy Amy's flights"],
+  })
+})
+
+test('flightCopySources and copyFlightsPrompt: two distinct sources', () => {
+  const amy = { name: 'Amy', arrivalFlightNumber: 'DL 595', arrivalDate: '2026-12-10', departureFlightNumber: 'DL 1848', departureDate: '2026-12-13' }
+  const dan = { name: 'Dan', arrivalFlightNumber: 'AS 1326', arrivalDate: '2026-12-10', departureFlightNumber: 'AS 1343', departureDate: '2026-12-13' }
+  const sources = flightCopySources([amy, dan])
+  assert.deepEqual(sources, [amy, dan])
+  assert.deepEqual(copyFlightsPrompt('Ben', sources.map((s) => s.name)), {
+    question: 'Ben, same flights as Amy or Dan?',
+    buttons: ["Copy Amy's", "Copy Dan's"],
+  })
+})
+
+test('flightCopySources groups identical flights under the first guest', () => {
+  const amy = { name: 'Amy', arrivalFlightNumber: 'DL 595', arrivalDate: '2026-12-10', departureFlightNumber: 'DL 1848', departureDate: '2026-12-13' }
+  const dan = { ...amy, name: 'Dan', arrivalFlightNumber: 'dl595', departureFlightNumber: 'Delta 1848' }
+  assert.deepEqual(flightCopySources([amy, dan]), [amy])
+  assert.deepEqual(flightCopySources([amy, { ...dan, departureDate: '2026-12-14' }]).map((g) => g.name), ['Amy', 'Dan'])
+})
+
+test('flightCopySources: nobody to copy from', () => {
+  const ben = { name: 'Ben', arrivalFlightNumber: null, arrivalDate: null, departureFlightNumber: null, departureDate: null }
+  assert.deepEqual(flightCopySources([ben, { ...ben, name: 'Cleo' }]), [])
+  assert.deepEqual(flightCopySources([]), [])
+})
+
+test('flightCopySources skips a guest with only one flight', () => {
+  const amy = { name: 'Amy', arrivalFlightNumber: 'DL 595', arrivalDate: '2026-12-10', departureFlightNumber: ' ', departureDate: '2026-12-13' }
+  assert.deepEqual(flightCopySources([amy, { ...amy, name: 'Dan', arrivalFlightNumber: null, departureFlightNumber: 'DL 1848' }]), [])
+})
+
+test('flightCopySources skips a guest missing a flight date', () => {
+  const amy = { name: 'Amy', arrivalFlightNumber: 'DL 595', arrivalDate: '2026-12-10', departureFlightNumber: 'DL 1848', departureDate: '2026-12-13' }
+  assert.deepEqual(flightCopySources([{ ...amy, arrivalDate: null }, { ...amy, name: 'Dan', departureDate: 'Dec 13' }]), [])
 })

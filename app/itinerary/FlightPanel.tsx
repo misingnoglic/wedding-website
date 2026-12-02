@@ -4,6 +4,7 @@ import Link from 'next/link'
 import { useState, useTransition } from 'react'
 import { reportFlightTimes, type ReportTimesInput } from '@/app/actions/flights'
 import type { FlightEventInfo } from '@/lib/flightEvents'
+import { formatDate, isValidDate, isValidTime } from '@/lib/itinerary'
 
 const button =
     'px-3 py-1.5 rounded-sm text-xs font-sans uppercase tracking-wider transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed'
@@ -12,8 +13,15 @@ const secondary = `${button} bg-zinc-100 text-zinc-700 hover:bg-zinc-200`
 const input = 'w-full px-2 py-1.5 bg-white border border-zinc-200 rounded-sm text-sm text-black outline-none focus:border-sage'
 const label = 'block text-[11px] font-sans uppercase tracking-wider text-zinc-500 mb-1'
 
-/** A flight event's status, questions and note. readOnly: an admin previewing the family's page */
-export default function FlightPanel({ flight, readOnly }: { flight: FlightEventInfo; readOnly: boolean }) {
+/** "2026-12-09" -> "Wed, Dec 9" */
+const shortDay = (d: string) =>
+    new Date(`${d}T12:00:00Z`).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' })
+
+/**
+ * A flight's status, questions and note, on the itinerary or (rsvp) under the RSVP form's flight
+ * fields. readOnly: an admin previewing the family's itinerary
+ */
+export default function FlightPanel({ flight, readOnly = false, rsvp = false }: { flight: FlightEventInfo; readOnly?: boolean; rsvp?: boolean }) {
     const [editing, setEditing] = useState(false)
     const [error, setError] = useState<string>()
     const [pending, startTransition] = useTransition()
@@ -37,15 +45,21 @@ export default function FlightPanel({ flight, readOnly }: { flight: FlightEventI
 
     return (
         <div className="mt-2 space-y-2 font-karla text-sm text-zinc-600">
-            {main && flight.notFound && (
+            {main && flight.notFound && (rsvp ? (
                 <p className="text-amber-800">
-                    {flight.notFound} Airlines sometimes change flight numbers, so please check your booking and{' '}
+                    We couldn&apos;t find {flight.flightNumber} on {shortDay(flight.date)}. Airlines sometimes change flight numbers, so
+                    double-check your booking. If it&apos;s right, add your times.
+                </p>
+            ) : (
+                <p className="text-amber-800">
+                    We couldn&apos;t find {flight.flightNumber} on {formatDate(flight.date)}. Airlines sometimes change flight numbers, so please
+                    check your booking and{' '}
                     <Link href="/rsvp" className="underline underline-offset-4 hover:text-sage">
                         update it on your RSVP
                     </Link>
                     .
                 </p>
-            )}
+            ))}
             {main && status === 'ADMIN' && <p className="text-sage font-sans text-xs uppercase tracking-wider">✓ Confirmed</p>}
             {main && (status === 'CONFIRMED' || status === 'YOURS') && (
                 <p>
@@ -75,7 +89,7 @@ export default function FlightPanel({ flight, readOnly }: { flight: FlightEventI
             )}
             {editing && status !== 'ADMIN' && <TimesForm flight={flight} pending={pending} onSave={save} onCancel={() => setEditing(false)} />}
             {error && <p className="text-red-600 text-xs">{error}</p>}
-            {status !== 'ADMIN' && (
+            {!rsvp && status !== 'ADMIN' && (
                 <p className="text-xs text-zinc-400 border-l-2 border-zinc-200 pl-2">
                     Times come from airline data and other guests. Please check them against your booking.
                 </p>
@@ -103,12 +117,24 @@ function TimesForm({
 }) {
     const [times, setTimes] = useState(shownTimes(flight))
     const [otherDay, setOtherDay] = useState(!!times.arriveDate && times.arriveDate !== flight.departDate)
+    const [invalid, setInvalid] = useState<string>()
+
+    // Not a <form>: on the RSVP page this sits inside the RSVP form
+    const submit = () => {
+        const arriveDate = otherDay ? times.arriveDate : ''
+        if (!isValidTime(times.departTime) || !isValidTime(times.arriveTime)) return setInvalid('Enter both times.')
+        if (otherDay && !isValidDate(arriveDate)) return setInvalid('Enter the arrival date.')
+        setInvalid(undefined)
+        onSave({ ...times, arriveDate })
+    }
 
     return (
-        <form
-            onSubmit={(e) => {
+        <div
+            onChange={(e) => e.stopPropagation()}
+            onKeyDown={(e) => {
+                if (e.key !== 'Enter' || !(e.target instanceof HTMLInputElement)) return
                 e.preventDefault()
-                onSave({ ...times, arriveDate: otherDay ? times.arriveDate : '' })
+                submit()
             }}
             className="p-3 rounded-sm bg-zinc-50 border border-zinc-100 space-y-3"
         >
@@ -116,11 +142,11 @@ function TimesForm({
             <div className="grid grid-cols-2 gap-3">
                 <label>
                     <span className={label}>Departs {flight.from}</span>
-                    <input type="time" required value={times.departTime} onChange={(e) => setTimes({ ...times, departTime: e.target.value })} className={input} />
+                    <input type="time" value={times.departTime} onChange={(e) => setTimes({ ...times, departTime: e.target.value })} className={input} />
                 </label>
                 <label>
                     <span className={label}>Lands {flight.to}</span>
-                    <input type="time" required value={times.arriveTime} onChange={(e) => setTimes({ ...times, arriveTime: e.target.value })} className={input} />
+                    <input type="time" value={times.arriveTime} onChange={(e) => setTimes({ ...times, arriveTime: e.target.value })} className={input} />
                 </label>
             </div>
             <label className="flex items-center gap-2 text-xs">
@@ -130,17 +156,18 @@ function TimesForm({
             {otherDay && (
                 <label className="block max-w-48">
                     <span className={label}>Arrival date</span>
-                    <input type="date" required value={times.arriveDate} onChange={(e) => setTimes({ ...times, arriveDate: e.target.value })} className={input} />
+                    <input type="date" value={times.arriveDate} onChange={(e) => setTimes({ ...times, arriveDate: e.target.value })} className={input} />
                 </label>
             )}
+            {invalid && <p className="text-red-600 text-xs">{invalid}</p>}
             <div className="flex gap-2">
-                <button type="submit" disabled={pending} className={primary}>
+                <button type="button" disabled={pending} onClick={submit} className={primary}>
                     {pending ? 'Saving…' : 'Save'}
                 </button>
                 <button type="button" onClick={onCancel} className={secondary}>
                     Cancel
                 </button>
             </div>
-        </form>
+        </div>
     )
 }

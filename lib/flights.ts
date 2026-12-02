@@ -1,7 +1,7 @@
 // Which times a flight shows. Each kind of source is stored separately on Flight / FlightReport and
 // combined here when read, so no stored "current times" can drift out of sync.
 import type { FlightDirection } from './flightLookup'
-import { normalizeFlightNumber } from './guestFields'
+import { normalizeFlightDate, normalizeFlightNumber } from './guestFields'
 
 export type TimesSource = 'ADMIN' | 'YOURS' | 'GUESTS' | 'AIRLINE' | 'NONE'
 
@@ -294,3 +294,50 @@ export function airlineChanges(before: AirlineFields, after: AirlineFields): str
   )
   return changes.length ? changes.join(', ') : null
 }
+
+// --- Itinerary -----------------------------------------------------------------------------------
+
+/** The guests who haven't entered an arrival or a departure flight number */
+export const missingFlights = <G extends Pick<GuestFlightFields, 'arrivalFlightNumber' | 'departureFlightNumber'>>(guests: G[]) =>
+  guests.filter((g) => !g.arrivalFlightNumber?.trim() || !g.departureFlightNumber?.trim())
+
+/** Whether a guest has entered neither flight number, so copying someone's flights loses nothing */
+export const hasNoFlights = (g: Pick<GuestFlightFields, 'arrivalFlightNumber' | 'departureFlightNumber'>) =>
+  !g.arrivalFlightNumber?.trim() && !g.departureFlightNumber?.trim()
+
+/** The itinerary's ask for missing flights: for everyone on it, or for some of them by first name */
+export const addFlightsPrompt = (firstNames: string[], everyone: boolean) =>
+  everyone
+    ? "Add your flights and they'll show up here."
+    : `Add flights for ${new Intl.ListFormat('en').format(firstNames)} and they'll show up here.`
+
+/** A guest's flights as saved: numbers normalized, each date kept only with its number */
+export function flightFields(g: GuestFlightFields): GuestFlightFields {
+  const arrivalFlightNumber = normalizeFlightNumber(g.arrivalFlightNumber)
+  const departureFlightNumber = normalizeFlightNumber(g.departureFlightNumber)
+  return {
+    arrivalFlightNumber,
+    arrivalDate: normalizeFlightDate(g.arrivalDate, arrivalFlightNumber),
+    departureFlightNumber,
+    departureDate: normalizeFlightDate(g.departureDate, departureFlightNumber),
+  }
+}
+
+/** Whether a guest has entered both flights, each with a number and a date, so they can be copied */
+export function hasBothFlights(guest: GuestFlightFields) {
+  const targets = flightTargets(guest)
+  return !!(targets.ARRIVAL && targets.DEPARTURE)
+}
+
+/** The guests with both flights entered, minus any with the same flights as one before them */
+export function flightCopySources<G extends GuestFlightFields>(guests: G[]) {
+  const key = (g: G) => JSON.stringify(flightFields(g))
+  const sources = guests.filter(hasBothFlights)
+  return sources.filter((g, i) => sources.findIndex((o) => key(o) === key(g)) === i)
+}
+
+/** The itinerary's offer to copy flights to someone missing them, by first name: the question and a button per source */
+export const copyFlightsPrompt = (firstName: string, sourceNames: string[]) => ({
+  question: `${firstName}, same flights as ${new Intl.ListFormat('en', { type: 'disjunction' }).format(sourceNames)}?`,
+  buttons: sourceNames.map((name) => (sourceNames.length === 1 ? `Copy ${name}'s flights` : `Copy ${name}'s`)),
+})

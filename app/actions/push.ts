@@ -13,6 +13,11 @@ export async function saveSubscription(subscription: {
   if (!familyId) {
     return { error: 'Not authenticated' }
   }
+  // The subscription belongs to the family logged in; an admin acting as a family would otherwise
+  // move their own device off the admin notifications
+  if (session.impersonatedByFamilyId) {
+    return { error: 'Stop acting as this family to turn on notifications for your own account.' }
+  }
 
   try {
     const family = await db.family.findUnique({
