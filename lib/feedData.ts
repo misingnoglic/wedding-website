@@ -1,6 +1,18 @@
+import type { Prisma } from '@prisma/client'
 import { db } from '@/lib/db'
 import { signR2ViewUrl } from '@/lib/r2'
 import { signMuxToken } from '@/lib/mux'
+
+export const attendingAnyEventWhere: Prisma.GuestWhereInput = {
+  OR: [
+    { isAttendingWedding: true },
+    { isAttendingWelcome: true },
+    {
+      isAttendingRehearsalDinner: true,
+      family: { isRehearsalDinnerInvited: true },
+    },
+  ],
+}
 
 export interface FeedTagItem {
   id: string
@@ -90,6 +102,7 @@ async function signOptionalUrl(
 
 export async function loadGuestDirectory(): Promise<GuestDirectoryItem[]> {
   const guests = await db.guest.findMany({
+    where: attendingAnyEventWhere,
     select: {
       id: true,
       name: true,

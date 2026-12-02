@@ -3,6 +3,7 @@ import { db } from '@/lib/db'
 import { isAdminSession } from '@/lib/auth'
 import { signR2ViewUrl } from '@/lib/r2'
 import { enqueueFaceJobs, triggerGlobalRegroup } from '@/lib/faceQueue'
+import { attendingAnyEventWhere } from '@/lib/feedData'
 
 export async function GET() {
   if (!(await isAdminSession())) {
@@ -53,6 +54,7 @@ export async function GET() {
         },
       }),
       db.guest.findMany({
+        where: attendingAnyEventWhere,
         select: { id: true, name: true },
         orderBy: { name: 'asc' },
       }),
