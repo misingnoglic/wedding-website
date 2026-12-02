@@ -2,8 +2,8 @@
 // times, resolves codeshares), FlightAware as the fallback and cross-check.
 // Server only: reads OAG_FLIGHT_INFO_PRIMARY_KEY and FLIGHTAWARE_API_KEY.
 
-export const CABO_AIRPORT = 'SJD'
-const CABO_TZ = 'America/Mazatlan'
+import { CABO_AIRPORT, CABO_TZ, utcToLocal } from './cabo'
+import { splitFlightNumber } from './guestFields'
 
 export type FlightDirection = 'ARRIVAL' | 'DEPARTURE'
 export type ApiSource = 'OAG' | 'FLIGHTAWARE'
@@ -33,33 +33,12 @@ export interface LookupResult {
 
 type ProviderAnswer = { ok: true; legs: FlightLeg[] } | { ok: false; error: string }
 
-/** "AA 1304" → { carrier: 'AA', number: '1304' }; null when it isn't an airline code + number */
-export function splitFlightNumber(flightNumber: string) {
-  const match = flightNumber.toUpperCase().replace(/\s+/g, '').match(/^([A-Z]{2,3}|[A-Z][0-9]|[0-9][A-Z])(\d{1,4})[A-Z]?$/)
-  return match ? { carrier: match[1], number: String(Number(match[2])) } : null
-}
-
 const joinFlightNumber = (carrier: string, number: string | number) => `${carrier} ${Number(number)}`
 
 export function addDays(date: string, days: number) {
   const d = new Date(`${date}T00:00:00Z`)
   d.setUTCDate(d.getUTCDate() + days)
   return d.toISOString().slice(0, 10)
-}
-
-/** UTC instant → wall-clock date and time in an IANA time zone */
-export function utcToLocal(iso: string, timeZone: string) {
-  const parts = new Intl.DateTimeFormat('en-CA', {
-    timeZone,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    hourCycle: 'h23',
-  }).formatToParts(new Date(iso))
-  const get = (type: string) => parts.find((p) => p.type === type)?.value ?? ''
-  return { date: `${get('year')}-${get('month')}-${get('day')}`, time: `${get('hour')}:${get('minute')}` }
 }
 
 /**

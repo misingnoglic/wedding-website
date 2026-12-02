@@ -7,7 +7,7 @@ declare global {
 }
 
 export const db =
-  globalThis.prisma && 'smsMessage' in globalThis.prisma
+  globalThis.prisma && 'recommendation' in globalThis.prisma
     ? globalThis.prisma
     : new PrismaClient();
 

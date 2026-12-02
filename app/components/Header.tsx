@@ -11,6 +11,7 @@ const links = [
     { href: "/rsvp", label: "RSVP" },
     { href: "/travel", label: "Travel" },
     { href: "/itinerary", label: "Itinerary" },
+    { href: "/recommendations", label: "Recommendations" },
     { href: "/faq", label: "FAQ" },
     { href: "/gallery", label: "Gallery" },
     { href: "/contact", label: "Contact" },

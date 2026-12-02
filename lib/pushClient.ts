@@ -61,15 +61,16 @@ export async function subscribeToPush(): Promise<PushSubscription | null> {
     if (result.error) {
       console.error('Failed to save subscription:', result.error)
       alert(`Failed to save subscription: ${result.error}`)
+      return null
     }
     
     return sub
-  } catch (error: any) {
+  } catch (error) {
     console.error('Error subscribing to push:', error)
-    if (error.name === 'NotAllowedError') {
+    if ((error as Error).name === 'NotAllowedError') {
       alert('Push notification permission was denied. Please enable it in your browser settings.')
     } else {
-      alert('Could not subscribe to push notifications: ' + (error.message || 'Unknown error'))
+      alert('Could not subscribe to push notifications: ' + ((error as Error).message || 'Unknown error'))
     }
     return null
   }
