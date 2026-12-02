@@ -4,7 +4,6 @@ import { Karla } from "next/font/google";
 import localFont from "next/font/local";
 import "./globals.css";
 import Header from "./components/Header";
-import Footer from "./components/Footer";
 import UploadManagerProvider from "./components/UploadManagerProvider";
 import InstallPrompt from "./components/InstallPrompt";
 import VisitTracker from "./components/VisitTracker";
@@ -96,7 +95,6 @@ export default function RootLayout({
           <main className="flex-grow flex flex-col items-center w-full">
             {children}
           </main>
-          <Footer />
         </UploadManagerProvider>
         {/* <InstallPrompt /> */}
         <GoogleAnalytics gaId="G-84D8ZG5MB3" />
