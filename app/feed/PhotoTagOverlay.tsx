@@ -86,6 +86,16 @@ export default function PhotoTagOverlay({
               }
               streamType="on-demand"
               playsInline
+              onPlay={(e) => {
+                document.querySelectorAll('mux-player').forEach((el) => {
+                  if (
+                    el !== e.currentTarget &&
+                    typeof (el as unknown as HTMLMediaElement).pause === 'function'
+                  ) {
+                    ;(el as unknown as HTMLMediaElement).pause()
+                  }
+                })
+              }}
               style={{
                 width: '100%',
                 height: 'min(68vh, 38rem)',
