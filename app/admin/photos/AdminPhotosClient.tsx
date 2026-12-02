@@ -1,6 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useState } from 'react'
+import FaceCropThumbBox from '@/app/components/FaceCropThumb'
 
 interface AdminFaceThumb {
   id: string
@@ -497,21 +498,15 @@ function StatCard({
 }
 
 function FaceCropThumb({ face }: { face: AdminFaceThumb }) {
-  if (!face.photoUrl) {
-    return <div className="w-20 h-20 rounded-xl bg-zinc-100 mx-auto" />
-  }
-  const cx = Math.min(100, Math.max(0, (face.boxX + face.boxW / 2) * 100))
-  const cy = Math.min(100, Math.max(0, (face.boxY + face.boxH / 2) * 100))
   return (
-    <div className="w-20 h-20 rounded-xl overflow-hidden bg-zinc-100 border border-zinc-200 mx-auto relative">
-      {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img
-        src={face.photoUrl}
-        alt=""
-        className="w-full h-full object-cover"
-        style={{ objectPosition: `${cx}% ${cy}%` }}
-      />
-    </div>
+    <FaceCropThumbBox
+      photoUrl={face.photoUrl}
+      boxX={face.boxX}
+      boxY={face.boxY}
+      boxW={face.boxW}
+      boxH={face.boxH}
+      className="w-20 h-20 rounded-xl mx-auto"
+    />
   )
 }
 
