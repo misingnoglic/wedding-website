@@ -781,11 +781,15 @@ export default function FeedClient({
                     // Inline playable video in feed cards
                     if (m.kind === 'video') {
                       if (m.muxStatus === 'ready' && m.muxPlaybackId) {
+                        const isPortrait =
+                          Boolean(m.width && m.height && m.height > m.width)
                         return (
                           <div
                             key={m.id}
                             className={`relative overflow-hidden bg-black ${
-                              post.media.length === 1 ? 'w-full' : 'aspect-square flex items-center justify-center'
+                              post.media.length === 1
+                                ? 'w-full max-h-[34rem] flex items-center justify-center'
+                                : 'aspect-square flex items-center justify-center'
                             }`}
                           >
                             <MuxPlayer
@@ -801,10 +805,19 @@ export default function FeedClient({
                               poster={m.thumbUrl ?? undefined}
                               streamType="on-demand"
                               playsInline
-                              className={
+                              style={
                                 post.media.length === 1
-                                  ? 'w-full max-h-[34rem]'
-                                  : 'w-full h-full'
+                                  ? {
+                                      width: '100%',
+                                      height: isPortrait ? 'min(75vh, 34rem)' : 'auto',
+                                      maxHeight: '34rem',
+                                      '--media-object-fit': 'contain',
+                                    }
+                                  : {
+                                      width: '100%',
+                                      height: '100%',
+                                      '--media-object-fit': 'cover',
+                                    }
                               }
                             />
                             <button
