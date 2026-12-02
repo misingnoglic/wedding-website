@@ -54,7 +54,16 @@ export default function FeedClient({
   initialActiveGuestId,
   guestDirectory,
 }: FeedClientProps) {
-  const { activeBatch, originalQuality, setOriginalQuality, startPhotoUpload } = useUploadManager()
+  const {
+    draftItems,
+    isPublishingDraft,
+    originalQuality,
+    setOriginalQuality,
+    addDraftFiles,
+    removeDraftItem,
+    clearDraft,
+    publishDraft,
+  } = useUploadManager()
 
   const [posts, setPosts] = useState<FeedPostItem[]>(initialPosts)
   const [nextCursor, setNextCursor] = useState<string | null>(initialNextCursor)
@@ -64,7 +73,6 @@ export default function FeedClient({
   const [showGuestSwitcher, setShowGuestSwitcher] = useState(false)
 
   // Composer state
-  const [selectedFiles, setSelectedFiles] = useState<File[]>([])
   const [caption, setCaption] = useState('')
   const [selectedEvent, setSelectedEvent] = useState<string>('AUTO')
   const [showEventPicker, setShowEventPicker] = useState(false)
@@ -136,11 +144,10 @@ export default function FeedClient({
 
   const activeGuest = partyGuests.find((g) => g.id === activeGuestId) ?? partyGuests[0] ?? null
   const needsGuestChoice = partyGuests.length > 1 && !activeGuestId
-  const isUploading =
-    activeBatch !== null &&
-    (activeBatch.phase === 'preparing' ||
-      activeBatch.phase === 'uploading' ||
-      activeBatch.phase === 'saving')
+  const uploadingDraftCount = draftItems.filter(
+    (i) => i.status === 'queued' || i.status === 'preparing' || i.status === 'uploading'
+  ).length
+  const readyDraftCount = draftItems.filter((i) => i.status === 'ready').length
 
   async function selectPostingGuest(guestId: string) {
     const previousGuestId = activeGuestId
@@ -163,34 +170,32 @@ export default function FeedClient({
   function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
     const list = e.target.files ? Array.from(e.target.files) : []
     if (list.length > 0) {
-      setSelectedFiles((prev) => [...prev, ...list].slice(0, 50))
+      addDraftFiles(list)
     }
     e.target.value = ''
   }
 
   async function handleSubmitUpload(e: React.FormEvent) {
     e.preventDefault()
-    if (!activeGuest || selectedFiles.length === 0 || isUploading) return
+    if (!activeGuest || draftItems.length === 0 || isPublishingDraft) return
 
-    const filesToUpload = selectedFiles
     const captionToSend = caption
     const eventToSend = selectedEvent === 'AUTO' ? null : selectedEvent
 
-    setSelectedFiles([])
-    setCaption('')
-    setSelectedEvent('AUTO')
-
-    await startPhotoUpload({
-      files: filesToUpload,
+    const ok = await publishDraft({
       caption: captionToSend,
       event: eventToSend,
       postedByGuestId: activeGuest.id,
-      originalQuality,
       onPostCreated: (newPost, mediaIds) => {
         setPosts((prev) => [newPost, ...prev.filter((p) => p.id !== newPost.id)])
         setRecentUploadMediaIds(mediaIds)
       },
     })
+    if (ok) {
+      setCaption('')
+      setSelectedEvent('AUTO')
+      setShowEventPicker(false)
+    }
   }
 
   async function handleToggleLike(postId: string) {
@@ -448,11 +453,11 @@ export default function FeedClient({
           className="hidden"
         />
 
-        {selectedFiles.length === 0 ? (
+        {draftItems.length === 0 ? (
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            disabled={isUploading}
+            disabled={isPublishingDraft}
             className="w-full py-3.5 px-5 bg-black text-white rounded-xl font-karla text-sm font-medium hover:bg-zinc-800 transition-colors cursor-pointer disabled:opacity-50 shadow-sm"
           >
             + Share photos &amp; videos
@@ -462,8 +467,8 @@ export default function FeedClient({
             <div className="flex items-center justify-between text-sm font-karla">
               <span className="text-black font-medium">
                 {(() => {
-                  const vids = selectedFiles.filter((f) => f.type.startsWith('video/')).length
-                  const pics = selectedFiles.length - vids
+                  const vids = draftItems.filter((i) => i.kind === 'video').length
+                  const pics = draftItems.length - vids
                   const noun =
                     vids > 0 && pics === 0
                       ? vids === 1
@@ -474,14 +479,20 @@ export default function FeedClient({
                           ? 'photo'
                           : 'photos'
                         : 'items'
-                  return `${selectedFiles.length} ${noun} selected`
+                  const suffix =
+                    uploadingDraftCount > 0
+                      ? ` · ${readyDraftCount} ready, ${uploadingDraftCount} uploading…`
+                      : readyDraftCount > 0
+                        ? ' · ready to post'
+                        : ''
+                  return `${draftItems.length} ${noun}${suffix}`
                 })()}
               </span>
               <div className="flex items-center gap-3">
                 <button
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
-                  disabled={isUploading}
+                  disabled={isPublishingDraft || draftItems.length >= 50}
                   className="text-xs text-sage font-medium hover:underline cursor-pointer disabled:opacity-50"
                 >
                   + Add more
@@ -489,15 +500,109 @@ export default function FeedClient({
                 <button
                   type="button"
                   onClick={() => {
-                    setSelectedFiles([])
+                    clearDraft()
                     setShowEventPicker(false)
                     setSelectedEvent('AUTO')
                   }}
-                  className="text-xs text-zinc-500 hover:text-black cursor-pointer"
+                  disabled={isPublishingDraft}
+                  className="text-xs text-zinc-500 hover:text-black cursor-pointer disabled:opacity-50"
                 >
                   Clear
                 </button>
               </div>
+            </div>
+
+            {/* Live thumbnail preview strip with per-item upload status */}
+            <div className="flex gap-2.5 overflow-x-auto pb-1">
+              {draftItems.map((item) => {
+                const isBusy =
+                  item.status === 'queued' ||
+                  item.status === 'preparing' ||
+                  item.status === 'uploading'
+                return (
+                  <div
+                    key={item.clientId}
+                    className="relative w-24 h-24 shrink-0 rounded-xl overflow-hidden bg-zinc-100 border border-zinc-200"
+                    title={item.error ?? item.file.name}
+                  >
+                    {item.kind === 'video' ? (
+                      <video
+                        src={item.previewUrl}
+                        muted
+                        playsInline
+                        preload="metadata"
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={item.previewUrl}
+                        alt={item.file.name}
+                        className="w-full h-full object-cover"
+                      />
+                    )}
+
+                    {/* Remove item button */}
+                    <button
+                      type="button"
+                      onClick={() => removeDraftItem(item.clientId)}
+                      disabled={isPublishingDraft}
+                      aria-label={`Remove ${item.file.name}`}
+                      className="absolute top-1 right-1 z-20 w-5 h-5 rounded-full bg-black/70 hover:bg-black text-white text-[11px] flex items-center justify-center cursor-pointer disabled:opacity-40"
+                    >
+                      ✕
+                    </button>
+
+                    {/* Video badge */}
+                    {item.kind === 'video' && (
+                      <span className="absolute top-1 left-1 z-10 px-1.5 py-0.5 rounded bg-black/65 text-white text-[9px] font-karla uppercase tracking-wider">
+                        Video
+                      </span>
+                    )}
+
+                    {/* Uploading overlay + progress bar */}
+                    {isBusy && (
+                      <div className="absolute inset-0 bg-black/35 flex flex-col items-center justify-center">
+                        <span className="w-5 h-5 rounded-full border-2 border-white/40 border-t-white animate-spin" />
+                        <div className="absolute bottom-0 inset-x-0 h-1 bg-white/30">
+                          <div
+                            className="h-full bg-white transition-all duration-200"
+                            style={{ width: `${Math.max(10, item.progress)}%` }}
+                          />
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Ready checkmark */}
+                    {item.status === 'ready' && (
+                      <span
+                        aria-label="Uploaded"
+                        className="absolute bottom-1 right-1 w-5 h-5 rounded-full bg-emerald-600 text-white text-[11px] flex items-center justify-center shadow"
+                      >
+                        ✓
+                      </span>
+                    )}
+
+                    {/* Duplicate badge */}
+                    {item.status === 'duplicate' && (
+                      <div className="absolute inset-0 bg-black/55 flex items-center justify-center px-1 text-center">
+                        <span className="text-[10px] font-karla text-white font-medium">
+                          Already posted
+                        </span>
+                      </div>
+                    )}
+
+                    {/* Error badge */}
+                    {item.status === 'error' && (
+                      <div className="absolute inset-0 bg-red-900/65 flex items-center justify-center px-1 text-center">
+                        <span className="text-[10px] font-karla text-white font-medium">
+                          Failed
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                )
+              })}
             </div>
 
             <textarea
@@ -562,25 +667,33 @@ export default function FeedClient({
 
             <button
               type="submit"
-              disabled={isUploading}
+              disabled={isPublishingDraft}
               className="w-full py-3 bg-sage text-white rounded-xl font-karla font-medium hover:opacity-95 transition-opacity cursor-pointer disabled:opacity-50"
             >
-              {isUploading
-                ? 'Uploading...'
+              {isPublishingDraft
+                ? uploadingDraftCount > 0
+                  ? 'Finishing uploads…'
+                  : 'Posting…'
                 : (() => {
-                    const vids = selectedFiles.filter((f) => f.type.startsWith('video/')).length
-                    const pics = selectedFiles.length - vids
+                    const postable = draftItems.filter(
+                      (i) => i.status !== 'duplicate' && i.status !== 'error'
+                    )
+                    const count = postable.length || draftItems.length
+                    const vids = postable.filter((i) => i.kind === 'video').length
+                    const pics = postable.length - vids
                     const noun =
                       vids > 0 && pics === 0
-                        ? vids === 1
+                        ? count === 1
                           ? 'video'
                           : 'videos'
                         : pics > 0 && vids === 0
-                          ? pics === 1
+                          ? count === 1
                             ? 'photo'
                             : 'photos'
                           : 'items'
-                    return `Post ${selectedFiles.length} ${noun}`
+                    return uploadingDraftCount > 0
+                      ? `Post ${count} ${noun} (${uploadingDraftCount} uploading…)`
+                      : `Post ${count} ${noun}`
                   })()}
             </button>
           </div>
