@@ -157,13 +157,42 @@ export default function RsvpForm({ family, flights: savedFlights }: { family: Fa
     return initialState
   })
 
-  const handleAutoSave = () => {
+  const handleAutoSave = (delay = 1500) => {
     if (timeoutRef.current) clearTimeout(timeoutRef.current)
     timeoutRef.current = setTimeout(() => {
       if (formRef.current) {
         formRef.current.requestSubmit()
       }
-    }, 1500)
+    }, delay)
+  }
+
+  // A flight number as it's typed. It's saved when the guest leaves the field, so half-typed numbers
+  // never reach the airline lookups
+  const [flightDrafts, setFlightDrafts] = useState<Record<string, string | undefined>>({})
+  const flightNumberInput = (guestId: string, field: 'arrivalFlightNumber' | 'departureFlightNumber', placeholder: string) => {
+    const key = `${field}_${guestId}`
+    return (
+      <>
+        <input type="hidden" name={key} value={guestState[guestId][field]} />
+        <input
+          type="text"
+          value={flightDrafts[key] ?? guestState[guestId][field]}
+          onChange={(e) => {
+            e.stopPropagation()
+            setFlightDrafts(prev => ({ ...prev, [key]: e.target.value }))
+          }}
+          onBlur={(e) => {
+            const value = normalizeFlightNumber(e.target.value) ?? ''
+            setFlightDrafts(prev => ({ ...prev, [key]: undefined }))
+            if (value === guestState[guestId][field]) return
+            setTravelField(guestId, field, value)
+            handleAutoSave(0)
+          }}
+          placeholder={placeholder}
+          className="w-full px-3 py-2 border border-zinc-200 rounded-md focus:border-sage font-karla outline-none"
+        />
+      </>
+    )
   }
 
   const handleSubmit = (e: React.FormEvent<HTMLFormElement>) => {
@@ -316,7 +345,7 @@ export default function RsvpForm({ family, flights: savedFlights }: { family: Fa
         </div>
       )}
 
-      <form ref={formRef} onSubmit={handleSubmit} onChange={handleAutoSave} className="space-y-12">
+      <form ref={formRef} onSubmit={handleSubmit} onChange={() => handleAutoSave()} className="space-y-12">
         {family.guests.map((guest) => {
           const copySources = hasTravelDetails(guestState[guest.id])
             ? []
@@ -719,18 +748,7 @@ export default function RsvpForm({ family, flights: savedFlights }: { family: Fa
                         </div>
                         <div>
                           <label className="block text-sm font-medium text-zinc-700 mb-1">Arrival Flight Number</label>
-                          <input
-                            type="text"
-                            name={`arrivalFlightNumber_${guest.id}`}
-                            value={guestState[guest.id].arrivalFlightNumber}
-                            onChange={(e) => setTravelField(guest.id, 'arrivalFlightNumber', e.target.value)}
-                            placeholder="e.g. AA 1234"
-                            onBlur={(e) => {
-                              setTravelField(guest.id, 'arrivalFlightNumber', normalizeFlightNumber(e.target.value) ?? '')
-                              handleAutoSave()
-                            }}
-                            className="w-full px-3 py-2 border border-zinc-200 rounded-md focus:border-sage font-karla outline-none"
-                          />
+                          {flightNumberInput(guest.id, 'arrivalFlightNumber', 'e.g. AA 1234')}
                         </div>
                         <div>
                           <label className="block text-sm font-medium text-zinc-700 mb-1">Arrival Date</label>
@@ -757,18 +775,7 @@ export default function RsvpForm({ family, flights: savedFlights }: { family: Fa
                         </div>
                         <div>
                           <label className="block text-sm font-medium text-zinc-700 mb-1">Departure Flight Number</label>
-                          <input
-                            type="text"
-                            name={`departureFlightNumber_${guest.id}`}
-                            value={guestState[guest.id].departureFlightNumber}
-                            onChange={(e) => setTravelField(guest.id, 'departureFlightNumber', e.target.value)}
-                            placeholder="e.g. DL 567"
-                            onBlur={(e) => {
-                              setTravelField(guest.id, 'departureFlightNumber', normalizeFlightNumber(e.target.value) ?? '')
-                              handleAutoSave()
-                            }}
-                            className="w-full px-3 py-2 border border-zinc-200 rounded-md focus:border-sage font-karla outline-none"
-                          />
+                          {flightNumberInput(guest.id, 'departureFlightNumber', 'e.g. DL 567')}
                         </div>
                         <div>
                           <label className="block text-sm font-medium text-zinc-700 mb-1">Departure Date</label>

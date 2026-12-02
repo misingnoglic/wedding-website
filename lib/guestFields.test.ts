@@ -2,12 +2,14 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   formatTitle,
+  isCompleteFlightNumber,
   joinDietary,
   normalizeDietaryRestrictions,
   normalizeEmail,
   normalizeFlightDate,
   normalizeFlightNumber,
   normalizeHotelName,
+  splitFlightNumber,
   normalizeSongRequests,
   normalizeTitle,
   parseRsvpAnswer,
@@ -35,6 +37,18 @@ test('normalizeTitle and formatTitle', () => {
 test('normalizeEmail', () => {
   assert.equal(normalizeEmail('  Ana@Example.COM '), 'ana@example.com')
   assert.equal(normalizeEmail('  '), null)
+})
+
+test('splitFlightNumber', () => {
+  assert.deepEqual(splitFlightNumber('AA 1304'), { carrier: 'AA', number: '1304' })
+  assert.deepEqual(splitFlightNumber('b6 0939'), { carrier: 'B6', number: '939' })
+  assert.deepEqual(splitFlightNumber('Y4 3100'), { carrier: 'Y4', number: '3100' })
+  assert.equal(splitFlightNumber('the blue one'), null)
+})
+
+test('isCompleteFlightNumber: an airline code plus digits', () => {
+  for (const n of ['AS 1326', 'B6 939', 'Y4 3100']) assert.equal(isCompleteFlightNumber(n), true, n)
+  for (const n of [null, '', 'AS', 'A', '1326', 'AS 13261', 'THE BLUE ONE']) assert.equal(isCompleteFlightNumber(n), false, String(n))
 })
 
 test('normalizeFlightNumber', () => {

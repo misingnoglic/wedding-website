@@ -4,15 +4,15 @@ import { useEffect, useState } from 'react'
 import { getRsvpFlights } from '@/app/actions/flights'
 import FlightPanel from '@/app/itinerary/FlightPanel'
 import { flightSummary, type RsvpFlight } from '@/lib/flightEvents'
-import { normalizeFlightNumber } from '@/lib/guestFields'
+import { isCompleteFlightNumber, normalizeFlightNumber } from '@/lib/guestFields'
 
 const POLL_MS = 2_000
 const GIVE_UP_MS = 20_000
 
 /**
  * The family's flights: from the page (which saves refresh), and polled while an airline lookup is
- * running. `waiting` holds the flights still being looked up; after GIVE_UP_MS a flight drops out
- * of it, since the lookup failed or never ran.
+ * running. `waiting` holds the flights still being looked up (incomplete numbers never are); after
+ * GIVE_UP_MS a flight drops out of it, since the lookup failed or never ran.
  */
 export function useFlightLookups(fromPage: RsvpFlight[]) {
   const [flights, setFlights] = useState(fromPage)
@@ -23,7 +23,7 @@ export function useFlightLookups(fromPage: RsvpFlight[]) {
     setFlights(fromPage)
   }
 
-  const waiting = flights.filter((f) => f.apiStatus === 'PENDING' && !gaveUp.includes(f.flightId)).map((f) => f.flightId)
+  const waiting = flights.filter((f) => f.apiStatus === 'PENDING' && isCompleteFlightNumber(f.flightNumber) && !gaveUp.includes(f.flightId)).map((f) => f.flightId)
   const key = waiting.join(' ')
   useEffect(() => {
     if (!key) return
@@ -53,7 +53,7 @@ export default function FlightStatus({
   saving: boolean
 }) {
   const flightNumber = normalizeFlightNumber(number)
-  if (!flightNumber || !date) return null
+  if (!isCompleteFlightNumber(flightNumber) || !date) return null
 
   const current = flight?.flightNumber === flightNumber && flight.date === date ? flight : null
   const hasTimes = !!(current?.departTime || current?.arriveTime)

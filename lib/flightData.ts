@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client'
 import { after } from 'next/server'
 import { logAuditEvent } from './audit'
 import { db } from './db'
+import { isCompleteFlightNumber } from './guestFields'
 import { lookupFlight, type FlightDirection, type LookupResult } from './flightLookup'
 import {
   airlineChanges,
@@ -24,9 +25,10 @@ const LINK_COLUMNS = [
  * creating the Flight if it's new, or clears a link when there's no usable entry. Pass the save's
  * transaction client so the link commits with the rest of the guest. When a link moves, the guest's
  * reported times for the old flight are deleted, since they no longer apply, and the old flight
- * itself goes if nobody else is on it (the RSVP form autosaves mid-typing, which would otherwise
- * leave a Flight behind for every half-typed number or date).
- * Returns the linked flights that have never been looked up.
+ * itself goes if nobody else is on it (a guest fixing a number or clicking through dates would
+ * otherwise leave a Flight behind for each one).
+ * Returns the linked flights that have never been looked up and whose numbers are complete enough
+ * to look up (an incomplete one still saves and links, but never reaches the airline APIs).
  */
 export async function linkGuestFlights(tx: Prisma.TransactionClient, guestId: string, fields: GuestFlightFields) {
   const targets = flightTargets(fields)
@@ -56,7 +58,7 @@ export async function linkGuestFlights(tx: Prisma.TransactionClient, guestId: st
         left.push(previousId)
       }
     }
-    if (flight?.apiStatus === 'PENDING') pending.push(flight.id)
+    if (flight?.apiStatus === 'PENDING' && isCompleteFlightNumber(target?.flightNumber)) pending.push(flight.id)
   }
 
   if (Object.keys(links).length) await tx.guest.update({ where: { id: guestId }, data: links })
@@ -141,7 +143,7 @@ export function lookUpFlightsAfterResponse(flightIds: string[]) {
   after(async () => {
     for (const id of new Set(flightIds)) {
       try {
-        // A later autosave may have moved on from it (half-typed number, date clicked past)
+        // A later autosave may have moved on from it (a corrected number, a date clicked past)
         const stillUsed = await db.flight.count({ where: { id, apiStatus: 'PENDING', ...hasGuests } })
         if (stillUsed) await refreshFlight(id, { crossCheck: false })
       } catch (e) {

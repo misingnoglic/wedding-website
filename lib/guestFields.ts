@@ -77,6 +77,15 @@ export function normalizeFlightNumber(val: unknown): string | null {
   return flight === '' ? null : flight
 }
 
+/** "AA 1304" → { carrier: 'AA', number: '1304' }; null when it isn't an airline code + number */
+export function splitFlightNumber(flightNumber: string) {
+  const match = flightNumber.toUpperCase().replace(/\s+/g, '').match(/^([A-Z]{2,3}|[A-Z][0-9]|[0-9][A-Z])(\d{1,4})[A-Z]?$/)
+  return match ? { carrier: match[1], number: String(Number(match[2])) } : null
+}
+
+/** Whether a flight number is complete enough to look up: an airline code plus digits */
+export const isCompleteFlightNumber = (flightNumber: string | null | undefined) => !!flightNumber && !!splitFlightNumber(flightNumber)
+
 export function normalizeHotelName(val: unknown): string | null {
   const trimmed = cleanString(val)
   if (!trimmed) return null
