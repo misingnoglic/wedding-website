@@ -85,6 +85,12 @@ export default function FeedClient({
   const [lightbox, setLightbox] = useState<{ post: FeedPostItem; mediaIndex: number } | null>(null)
   const [recentUploadMediaIds, setRecentUploadMediaIds] = useState<string[]>([])
   const [dismissedTagPrompt, setDismissedTagPrompt] = useState(false)
+  const [pendingNewPosts, setPendingNewPosts] = useState<FeedPostItem[]>([])
+  const latestPostAtRef = useRef<string>(
+    initialPosts[0]?.createdAt ?? new Date().toISOString()
+  )
+  const knownPostIdsRef = useRef<Set<string>>(new Set(initialPosts.map((p) => p.id)))
+  const lightboxOpenRef = useRef(false)
 
   // Per-post comment drafts
   const [commentDrafts, setCommentDrafts] = useState<Record<string, string>>({})
@@ -176,6 +182,130 @@ export default function FeedClient({
       cancelled = true
     }
   }, [lightboxPostId, lightboxNeedsFaces])
+
+  // Keep refs synced for visibility-aware live-feed polling
+  useEffect(() => {
+    lightboxOpenRef.current = Boolean(lightbox)
+  }, [lightbox])
+
+  useEffect(() => {
+    const ids = new Set<string>()
+    let newestMs = Date.parse(latestPostAtRef.current) || 0
+    let newestIso = latestPostAtRef.current
+    for (const p of [...pendingNewPosts, ...posts]) {
+      ids.add(p.id)
+      const ms = Date.parse(p.createdAt)
+      if (!Number.isNaN(ms) && ms > newestMs) {
+        newestMs = ms
+        newestIso = p.createdAt
+      }
+    }
+    knownPostIdsRef.current = ids
+    latestPostAtRef.current = newestIso
+  }, [posts, pendingNewPosts])
+
+  // Live-feed polling: every 5s while active & visible (eases to 12s after 3m idle,
+  // pauses completely while tab is hidden, and checks immediately on tab return/focus).
+  useEffect(() => {
+    let cancelled = false
+    let timer: ReturnType<typeof setTimeout> | null = null
+    let inFlight = false
+    let lastPollAt = 0
+    let lastInteractionAt = Date.now()
+
+    const markActive = () => {
+      lastInteractionAt = Date.now()
+    }
+
+    const scheduleNext = () => {
+      if (cancelled || document.visibilityState !== 'visible') return
+      if (timer) clearTimeout(timer)
+      const isIdle = Date.now() - lastInteractionAt > 3 * 60 * 1000
+      timer = setTimeout(pollNow, isIdle ? 12000 : 5000)
+    }
+
+    async function pollNow() {
+      if (cancelled || document.visibilityState !== 'visible' || inFlight) return
+      const now = Date.now()
+      if (now - lastPollAt < 2000) {
+        scheduleNext()
+        return
+      }
+      inFlight = true
+      lastPollAt = now
+      try {
+        const since = latestPostAtRef.current
+        const res = await fetch(`/api/feed/posts?since=${encodeURIComponent(since)}`, {
+          cache: 'no-store',
+        })
+        if (res.ok && !cancelled) {
+          const data = (await res.json()) as { posts?: FeedPostItem[] }
+          const fresh = (data.posts ?? []).filter((p) => !knownPostIdsRef.current.has(p.id))
+          if (fresh.length > 0) {
+            if (window.scrollY < 140 && !lightboxOpenRef.current) {
+              setPosts((prev) => {
+                const seen = new Set(prev.map((p) => p.id))
+                const unique = fresh.filter((p) => !seen.has(p.id))
+                return unique.length > 0 ? [...unique, ...prev] : prev
+              })
+            } else {
+              setPendingNewPosts((prev) => {
+                const seen = new Set(prev.map((p) => p.id))
+                const unique = fresh.filter((p) => !seen.has(p.id))
+                return unique.length > 0 ? [...unique, ...prev] : prev
+              })
+            }
+          }
+        }
+      } catch {
+        // Ignore transient offline/roaming errors; next tick will retry
+      } finally {
+        inFlight = false
+        scheduleNext()
+      }
+    }
+
+    const handleVisibilityOrFocus = () => {
+      markActive()
+      if (document.visibilityState === 'visible') {
+        if (timer) clearTimeout(timer)
+        pollNow()
+      } else if (timer) {
+        clearTimeout(timer)
+        timer = null
+      }
+    }
+
+    window.addEventListener('pointerdown', markActive, { passive: true })
+    window.addEventListener('keydown', markActive, { passive: true })
+    window.addEventListener('scroll', markActive, { passive: true })
+    window.addEventListener('focus', handleVisibilityOrFocus)
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus)
+
+    scheduleNext()
+
+    return () => {
+      cancelled = true
+      if (timer) clearTimeout(timer)
+      window.removeEventListener('pointerdown', markActive)
+      window.removeEventListener('keydown', markActive)
+      window.removeEventListener('scroll', markActive)
+      window.removeEventListener('focus', handleVisibilityOrFocus)
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus)
+    }
+  }, [])
+
+  function flushPendingNewPosts() {
+    if (pendingNewPosts.length === 0) return
+    const toPrepend = pendingNewPosts
+    setPendingNewPosts([])
+    setPosts((prev) => {
+      const seen = new Set(prev.map((p) => p.id))
+      const unique = toPrepend.filter((p) => !seen.has(p.id))
+      return unique.length > 0 ? [...unique, ...prev] : prev
+    })
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+  }
 
   const activeGuest = partyGuests.find((g) => g.id === activeGuestId) ?? partyGuests[0] ?? null
   const needsGuestChoice = partyGuests.length > 1 && !activeGuestId
@@ -831,6 +961,19 @@ export default function FeedClient({
           </div>
         )}
       </form>
+
+      {/* Floating new-posts pill when scrolled down */}
+      {pendingNewPosts.length > 0 && (
+        <div className="sticky top-4 z-30 flex justify-center pointer-events-none">
+          <button
+            type="button"
+            onClick={flushPendingNewPosts}
+            className="pointer-events-auto px-4 py-2 rounded-full bg-black text-white text-xs font-karla font-medium shadow-lg hover:bg-zinc-800 transition-colors cursor-pointer"
+          >
+            ↑ {pendingNewPosts.length} new {pendingNewPosts.length === 1 ? 'post' : 'posts'}
+          </button>
+        </div>
+      )}
 
       {/* Tag your photos (recent upload or up to 2 untagged faces from your photos on refresh) */}
       {!dismissedTagPrompt && (

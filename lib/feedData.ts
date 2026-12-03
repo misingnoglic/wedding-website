@@ -141,6 +141,7 @@ export interface FeedFilterOptions {
   takenByGuestId?: string | null
   taggedGuestIds?: string[]
   pinnedOnly?: boolean
+  since?: Date | null
   limit?: number
   cursor?: string | null
 }
@@ -160,6 +161,9 @@ export async function loadFeedPosts(options: FeedFilterOptions): Promise<{
   }
   if (options.pinnedOnly) {
     where.pinnedAt = { not: null }
+  }
+  if (options.since && !Number.isNaN(options.since.getTime())) {
+    where.createdAt = { gt: options.since }
   }
   if (options.event && options.event !== 'ALL') {
     where.event = options.event

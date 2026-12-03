@@ -1,19 +1,47 @@
 import { NextResponse } from 'next/server'
 import { after } from 'next/server'
+import { Redis } from '@upstash/redis'
 import { db } from '@/lib/db'
-import { getOptionalSession } from '@/lib/auth'
+import { getOptionalSession, getOptionalSessionIdentity } from '@/lib/auth'
 import { loadFeedPosts } from '@/lib/feedData'
 import { guessWeddingEvent, isWeddingEvent } from '@/lib/feedEvents'
 import { enqueueFaceJobs } from '@/lib/faceQueue'
 import { parseAndVerifyUploadTicket, type VerifiedUploadTicket } from '@/lib/uploadTicket'
 
+const FEED_LATEST_KEY = 'feed:latest_post_at'
+const redisUrl = process.env.UPSTASH_REDIS_REST_URL
+const redisToken = process.env.UPSTASH_REDIS_REST_TOKEN
+const feedRedis =
+  redisUrl && redisToken ? new Redis({ url: redisUrl, token: redisToken }) : null
+
 export async function GET(req: Request) {
+  const { searchParams } = new URL(req.url)
+  const sinceParam = searchParams.get('since')
+  const sinceDate = sinceParam ? new Date(sinceParam) : null
+  const hasValidSince = Boolean(sinceDate && !Number.isNaN(sinceDate.getTime()))
+
+  // Fast path for live-feed polling: verify session identity and check Upstash Redis
+  // before touching Postgres or signing R2 URLs.
+  if (hasValidSince && sinceDate && feedRedis) {
+    const identity = await getOptionalSessionIdentity()
+    if (!identity) {
+      return NextResponse.json({ error: 'Not authenticated' }, { status: 401 })
+    }
+    try {
+      const latestIso = await feedRedis.get<string>(FEED_LATEST_KEY)
+      if (latestIso && Date.parse(latestIso) <= sinceDate.getTime()) {
+        return NextResponse.json({ posts: [], nextCursor: null })
+      }
+    } catch {
+      // Fall through to Postgres if Redis is momentarily unavailable
+    }
+  }
+
   const session = await getOptionalSession()
   if (!session) {
     return NextResponse.json({ error: 'Not authenticated' }, { status: 401 })
   }
 
-  const { searchParams } = new URL(req.url)
   const postId = searchParams.get('postId')
   const event = searchParams.get('event')
   const kindParam = searchParams.get('kind')
@@ -40,9 +68,16 @@ export async function GET(req: Request) {
     source: sourceParam === 'guest' || sourceParam === 'professional' ? sourceParam : null,
     takenByGuestId,
     taggedGuestIds,
+    since: hasValidSince ? sinceDate : null,
     cursor,
     limit: Number.isNaN(limit) ? 24 : limit,
   })
+
+  // Seed Redis watermark on cold cache so subsequent idle polls skip Postgres
+  if (hasValidSince && sinceDate && feedRedis) {
+    const newestIso = result.posts[0]?.createdAt ?? sinceDate.toISOString()
+    feedRedis.set(FEED_LATEST_KEY, newestIso).catch(() => {})
+  }
 
   return NextResponse.json(result)
 }
@@ -210,6 +245,10 @@ export async function POST(req: Request) {
     limit: 1,
   })
   const created = posts[0] ?? null
+
+  if (feedRedis) {
+    feedRedis.set(FEED_LATEST_KEY, created?.createdAt ?? new Date().toISOString()).catch(() => {})
+  }
 
   return NextResponse.json({
     postId: post.id,
