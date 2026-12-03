@@ -15,6 +15,7 @@ from grouping import (
     decide_tag_for_face,
     l2_normalize,
     landmark_geometry_ok,
+    merge_multiscale_detections,
     regroup_all_faces,
 )
 
@@ -479,6 +480,26 @@ class TestGrouping(unittest.TestCase):
         regroup_all_faces([brother_face, arya_face], {"g_arya": locked_arya})
         self.assertEqual(arya_face.group_id, "g_arya")
         self.assertNotEqual(brother_face.group_id, "g_arya")
+
+    def test_merge_multiscale_detections_keeps_higher_score_and_distant_faces(self):
+        # Overlapping close-up face detected at 1920 (score 0.78) and 640 (score 0.944)
+        # plus a distant background face only detected at 1920 (score 0.86).
+        box_1920_closeup = np.array([488.0, 536.0, 539.0, 637.0], dtype=np.float32)
+        box_640_closeup = np.array([394.0, 444.0, 599.0, 861.0], dtype=np.float32)
+        box_1920_distant = np.array([50.0, 60.0, 70.0, 85.0], dtype=np.float32)
+        lm_dummy = np.zeros((5, 2), dtype=np.float32)
+
+        merged = merge_multiscale_detections(
+            [
+                (box_1920_closeup, lm_dummy, 0.78),
+                (box_640_closeup, lm_dummy, 0.944),
+                (box_1920_distant, lm_dummy, 0.86),
+            ],
+            iou_threshold=0.4,
+        )
+        self.assertEqual(len(merged), 2)
+        self.assertAlmostEqual(merged[0][2], 0.944, places=3)
+        self.assertAlmostEqual(merged[1][2], 0.86, places=3)
 
 
 if __name__ == "__main__":

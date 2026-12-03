@@ -39,13 +39,14 @@ from grouping import (
     combine_flip_tta,
     cosine_distance,
     l2_normalize,
+    merge_multiscale_detections,
     regroup_all_faces,
 )
 
 register_heif_opener()
 
 HERE = Path(__file__).resolve().parent
-DETECT_MAX_SIDE = 1920
+DETECT_SCALES = (1920, 640)  # 1920 catches distant/crowd faces; 640 catches close-up portraits/selfies
 MIN_DET_SCORE = 0.75
 GROUPING_LOCK_KEY = 4242001  # Transaction-scoped advisory lock key
 
@@ -304,6 +305,43 @@ def _redis_del_precompute(media_id: str) -> None:
     _redis_cmd(["DEL", f"face_precompute:{media_id}"])
 
 
+def _detect_faces_multiscale(
+    full_bgr: np.ndarray,
+) -> list[tuple[np.ndarray, np.ndarray, float]]:
+    """Run YuNet at 1920 (distant/crowd faces) and 640 (close-up portraits) and merge via NMS."""
+    h, w = full_bgr.shape[:2]
+    max_dim = max(h, w)
+    if max_dim <= 0:
+        return []
+
+    raw_dets: list[tuple[np.ndarray, np.ndarray, float]] = []
+    seen_dims: set[tuple[int, int]] = set()
+
+    for max_side in DETECT_SCALES:
+        scale = min(1.0, max_side / max_dim)
+        tw, th = max(1, round(w * scale)), max(1, round(h * scale))
+        if (tw, th) in seen_dims:
+            continue
+        seen_dims.add((tw, th))
+        resized = (
+            cv2.resize(full_bgr, (tw, th), interpolation=cv2.INTER_AREA)
+            if scale < 1.0
+            else full_bgr
+        )
+        # Hold DETECT_LOCK per pass for OpenCV 4.x FaceDetectorYN thread safety
+        with DETECT_LOCK:
+            detector.setInputSize((tw, th))
+            _, dets = detector.detect(resized)
+        if dets is None:
+            continue
+        for f in dets:
+            box = (f[:4] / scale).astype(np.float32)
+            lm = (f[4:14].reshape(5, 2) / scale).astype(np.float32)
+            raw_dets.append((box, lm, float(f[14])))
+
+    return merge_multiscale_detections(raw_dets, iou_threshold=0.4)
+
+
 def _extract_photo_assets_and_faces(
     s3,
     bucket: str,
@@ -329,23 +367,12 @@ def _extract_photo_assets_and_faces(
     else:
         s3.put_object(Bucket=bucket, Key=thumb_key, Body=_jpeg_bytes(pil, 480, 80), ContentType="image/jpeg")
 
-    # Detect faces (one photo at a time per instance for OpenCV 4.x thread safety)
+    # Detect faces across 1920 + 640 scales and merge with NMS
     full_bgr = cv2.cvtColor(np.asarray(pil), cv2.COLOR_RGB2BGR)
-    scale = min(1.0, DETECT_MAX_SIDE / max(h, w))
-    small = (
-        cv2.resize(full_bgr, (round(w * scale), round(h * scale)), interpolation=cv2.INTER_AREA)
-        if scale < 1.0
-        else full_bgr
-    )
-    with DETECT_LOCK:
-        detector.setInputSize((small.shape[1], small.shape[0]))
-        _, dets = detector.detect(small)
-    dets = [] if dets is None else dets
+    merged_dets = _detect_faces_multiscale(full_bgr)
 
     extracted = []
-    for f in dets:
-        box = f[:4] / scale
-        lm = (f[4:14].reshape(5, 2) / scale).astype(np.float32)
+    for box, lm, det_score in merged_dets:
         M, _ = cv2.estimateAffinePartial2D(lm, ARCFACE_DST, method=cv2.LMEDS)
         if M is None:
             continue
@@ -353,7 +380,6 @@ def _extract_photo_assets_and_faces(
         gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
         bright = float(gray.mean())
         sharp = float(cv2.Laplacian(gray, cv2.CV_64F).var())
-        det_score = float(f[14])
 
         emb, emb_norm = _embed_tta_with_norm(crop)
         state, quality, reason = assess_face_quality(

@@ -28,6 +28,35 @@ def cosine_distance(a: np.ndarray, b: np.ndarray) -> float:
     return float(1.0 - float(np.dot(a, b)))
 
 
+def box_iou_xywh(
+    a: tuple[float, float, float, float] | np.ndarray,
+    b: tuple[float, float, float, float] | np.ndarray,
+) -> float:
+    ax1, ay1, aw, ah = float(a[0]), float(a[1]), float(a[2]), float(a[3])
+    bx1, by1, bw, bh = float(b[0]), float(b[1]), float(b[2]), float(b[3])
+    ax2, ay2 = ax1 + aw, ay1 + ah
+    bx2, by2 = bx1 + bw, by1 + bh
+    ix1, iy1 = max(ax1, bx1), max(ay1, by1)
+    ix2, iy2 = min(ax2, bx2), min(ay2, by2)
+    inter = max(0.0, ix2 - ix1) * max(0.0, iy2 - iy1)
+    union = aw * ah + bw * bh - inter
+    return inter / union if union > 0.0 else 0.0
+
+
+def merge_multiscale_detections(
+    detections: list[tuple[np.ndarray, np.ndarray, float]],
+    iou_threshold: float = 0.4,
+) -> list[tuple[np.ndarray, np.ndarray, float]]:
+    """Merge detections across scales with score-ordered NMS (highest confidence wins)."""
+    ordered = sorted(detections, key=lambda d: float(d[2]), reverse=True)
+    kept: list[tuple[np.ndarray, np.ndarray, float]] = []
+    for box, lm, score in ordered:
+        if any(box_iou_xywh(box, kbox) >= iou_threshold for kbox, _klm, _ks in kept):
+            continue
+        kept.append((box, lm, float(score)))
+    return kept
+
+
 def l2_normalize(vec: np.ndarray) -> np.ndarray:
     v = np.asarray(vec, dtype=np.float32).flatten()
     norm = float(np.linalg.norm(v))
