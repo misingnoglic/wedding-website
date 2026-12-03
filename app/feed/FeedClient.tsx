@@ -6,7 +6,7 @@ import type { FeedMediaItem, FeedPostItem, FeedTagItem, GuestDirectoryItem } fro
 import { eventLabel, WEDDING_EVENTS } from '@/lib/feedEvents'
 import { useUploadManager } from '@/app/components/UploadManagerProvider'
 import WhosInThisPanel from './WhosInThisPanel'
-import PhotoTagOverlay from './PhotoTagOverlay'
+import LightboxModal from './LightboxModal'
 
 interface PartyGuest {
   id: string
@@ -84,7 +84,6 @@ export default function FeedClient({
   // Lightbox state
   const [lightbox, setLightbox] = useState<{ post: FeedPostItem; mediaIndex: number } | null>(null)
   const [savingMedia, setSavingMedia] = useState(false)
-  const touchStartRef = useRef<{ x: number; y: number } | null>(null)
   const [recentUploadMediaIds, setRecentUploadMediaIds] = useState<string[]>([])
   const [dismissedTagPrompt, setDismissedTagPrompt] = useState(false)
   const [pendingNewPosts, setPendingNewPosts] = useState<FeedPostItem[]>([])
@@ -195,39 +194,6 @@ export default function FeedClient({
   useEffect(() => {
     lightboxOpenRef.current = Boolean(lightbox)
   }, [lightbox])
-
-  // Keyboard navigation in lightbox (Escape, ArrowLeft, ArrowRight)
-  const isLightboxOpen = Boolean(lightbox)
-  useEffect(() => {
-    if (!isLightboxOpen) return
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setLightbox(null)
-        return
-      }
-      const tag = (e.target as HTMLElement | null)?.tagName
-      if (tag === 'INPUT' || tag === 'TEXTAREA') return
-      if (e.key === 'ArrowLeft') {
-        setLightbox((prev) =>
-          prev && prev.post.media.length > 1
-            ? {
-                ...prev,
-                mediaIndex:
-                  (prev.mediaIndex - 1 + prev.post.media.length) % prev.post.media.length,
-              }
-            : prev
-        )
-      } else if (e.key === 'ArrowRight') {
-        setLightbox((prev) =>
-          prev && prev.post.media.length > 1
-            ? { ...prev, mediaIndex: (prev.mediaIndex + 1) % prev.post.media.length }
-            : prev
-        )
-      }
-    }
-    window.addEventListener('keydown', handleKeyDown)
-    return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [isLightboxOpen])
 
   useEffect(() => {
     const ids = new Set<string>()
@@ -1642,113 +1608,19 @@ export default function FeedClient({
         </div>
       )}
 
-      {/* Lightbox modal */}
+      {/* Lightbox modal (Embla carousel with swipe, keyboard, tagging, and Share/Save) */}
       {lightbox && (
-        <div
-          className="fixed inset-0 z-[120] bg-black/90 flex flex-col items-center justify-center p-4"
-          onClick={() => setLightbox(null)}
-          onTouchStart={(e) => {
-            if (e.touches.length === 1) {
-              touchStartRef.current = { x: e.touches[0].clientX, y: e.touches[0].clientY }
-            }
-          }}
-          onTouchEnd={(e) => {
-            const start = touchStartRef.current
-            touchStartRef.current = null
-            if (!start || e.changedTouches.length !== 1 || lightbox.post.media.length <= 1) return
-            const dx = e.changedTouches[0].clientX - start.x
-            const dy = e.changedTouches[0].clientY - start.y
-            if (Math.abs(dx) >= 50 && Math.abs(dx) > Math.abs(dy) * 1.3) {
-              setLightbox((prev) => {
-                if (!prev || prev.post.media.length <= 1) return prev
-                const len = prev.post.media.length
-                return {
-                  ...prev,
-                  mediaIndex: dx < 0 ? (prev.mediaIndex + 1) % len : (prev.mediaIndex - 1 + len) % len,
-                }
-              })
-            }
-          }}
-        >
-          <div
-            className="relative max-w-5xl w-full flex flex-col items-center gap-4"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="w-full flex items-center justify-between text-white font-karla text-sm">
-              <span>
-                {lightbox.post.postedByName} · {lightbox.mediaIndex + 1} / {lightbox.post.media.length}
-              </span>
-              <div className="flex items-center gap-3">
-                {lightbox.post.media[lightbox.mediaIndex]?.fullUrl && (
-                  <button
-                    type="button"
-                    disabled={savingMedia}
-                    onClick={() =>
-                      handleSaveOrShareMedia(lightbox.post.media[lightbox.mediaIndex])
-                    }
-                    className="text-xs px-3 py-1.5 rounded-full bg-white/15 hover:bg-white/25 transition-colors cursor-pointer disabled:opacity-60"
-                  >
-                    {savingMedia ? 'Preparing…' : 'Save / Share'}
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => setLightbox(null)}
-                  className="text-lg px-2 cursor-pointer"
-                  aria-label="Close"
-                >
-                  ✕
-                </button>
-              </div>
-            </div>
-
-            {lightbox.post.media[lightbox.mediaIndex] && (
-              <PhotoTagOverlay
-                key={lightbox.post.media[lightbox.mediaIndex].id}
-                media={lightbox.post.media[lightbox.mediaIndex]}
-                guestDirectory={guestDirectory}
-                onTagAdded={handleTagAdded}
-                onTagRemoved={handleTagRemoved}
-              />
-            )}
-
-            {lightbox.post.media.length > 1 && (
-              <div className="flex items-center gap-4">
-                <button
-                  type="button"
-                  onClick={() =>
-                    setLightbox((prev) =>
-                      prev
-                        ? {
-                            ...prev,
-                            mediaIndex:
-                              (prev.mediaIndex - 1 + prev.post.media.length) %
-                              prev.post.media.length,
-                          }
-                        : null
-                    )
-                  }
-                  className="px-4 py-1.5 rounded-full bg-white/15 text-white text-sm font-karla hover:bg-white/25 cursor-pointer"
-                >
-                  ← Prev
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    setLightbox((prev) =>
-                      prev
-                        ? { ...prev, mediaIndex: (prev.mediaIndex + 1) % prev.post.media.length }
-                        : null
-                    )
-                  }
-                  className="px-4 py-1.5 rounded-full bg-white/15 text-white text-sm font-karla hover:bg-white/25 cursor-pointer"
-                >
-                  Next →
-                </button>
-              </div>
-            )}
-          </div>
-        </div>
+        <LightboxModal
+          key={lightbox.post.id}
+          post={lightbox.post}
+          initialIndex={lightbox.mediaIndex}
+          guestDirectory={guestDirectory}
+          savingMedia={savingMedia}
+          onClose={() => setLightbox(null)}
+          onSaveOrShare={handleSaveOrShareMedia}
+          onTagAdded={handleTagAdded}
+          onTagRemoved={handleTagRemoved}
+        />
       )}
     </div>
   )
