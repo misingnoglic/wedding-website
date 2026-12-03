@@ -17,7 +17,11 @@ export async function PATCH(
   const { postId } = await context.params
   const post = await db.post.findUnique({
     where: { id: postId },
-    select: { id: true, postedBy: { select: { familyId: true } } },
+    select: {
+      id: true,
+      postedBy: { select: { familyId: true } },
+      _count: { select: { media: true } },
+    },
   })
   if (!post) {
     return NextResponse.json({ error: 'Post not found' }, { status: 404 })
@@ -33,10 +37,14 @@ export async function PATCH(
 
   const data: { caption?: string | null; event?: string } = {}
   if (body && 'caption' in body) {
-    data.caption =
+    const cleaned =
       typeof body.caption === 'string' && body.caption.trim()
         ? body.caption.trim().slice(0, 2000)
         : null
+    if (post._count.media === 0 && !cleaned) {
+      return NextResponse.json({ error: 'A text note cannot be empty.' }, { status: 400 })
+    }
+    data.caption = cleaned
   }
   if (isWeddingEvent(body?.event)) {
     data.event = body.event

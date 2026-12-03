@@ -6,7 +6,7 @@ import type { FeedMediaItem, FeedPostItem, FeedTagItem, GuestDirectoryItem } fro
 import { eventLabel, WEDDING_EVENTS } from '@/lib/feedEvents'
 import { useUploadManager } from '@/app/components/UploadManagerProvider'
 import WhosInThisPanel from './WhosInThisPanel'
-import PhotoTagOverlay from './PhotoTagOverlay'
+import LightboxModal from './LightboxModal'
 
 interface PartyGuest {
   id: string
@@ -83,6 +83,7 @@ export default function FeedClient({
 
   // Lightbox state
   const [lightbox, setLightbox] = useState<{ post: FeedPostItem; mediaIndex: number } | null>(null)
+  const [savingMedia, setSavingMedia] = useState(false)
   const [recentUploadMediaIds, setRecentUploadMediaIds] = useState<string[]>([])
   const [dismissedTagPrompt, setDismissedTagPrompt] = useState(false)
   const [pendingNewPosts, setPendingNewPosts] = useState<FeedPostItem[]>([])
@@ -91,6 +92,12 @@ export default function FeedClient({
   )
   const knownPostIdsRef = useRef<Set<string>>(new Set(initialPosts.map((p) => p.id)))
   const lightboxOpenRef = useRef(false)
+
+  // Inline post caption/note editing
+  const [editingPostId, setEditingPostId] = useState<string | null>(null)
+  const [editCaptionDraft, setEditCaptionDraft] = useState('')
+  const [savingEdit, setSavingEdit] = useState(false)
+  const [editError, setEditError] = useState<string | null>(null)
 
   // Per-post comment drafts
   const [commentDrafts, setCommentDrafts] = useState<Record<string, string>>({})
@@ -508,6 +515,88 @@ export default function FeedClient({
         )
       )
     }
+  }
+
+  async function handleSavePostEdit(post: FeedPostItem) {
+    if (savingEdit) return
+    const trimmed = editCaptionDraft.trim()
+    if (post.media.length === 0 && !trimmed) {
+      setEditError('A text note cannot be empty.')
+      return
+    }
+    setSavingEdit(true)
+    setEditError(null)
+    try {
+      const res = await fetch(`/api/feed/posts/${post.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ caption: trimmed || null }),
+      })
+      if (!res.ok) {
+        const err = (await res.json().catch(() => null)) as { error?: string } | null
+        setEditError(err?.error || 'Could not save changes.')
+        return
+      }
+      const data = (await res.json()) as { post?: { id: string; caption: string | null } }
+      const nextCaption = data.post ? data.post.caption : trimmed || null
+      setPosts((prev) =>
+        prev.map((p) => (p.id === post.id ? { ...p, caption: nextCaption } : p))
+      )
+      setLightbox((prev) =>
+        prev && prev.post.id === post.id
+          ? { ...prev, post: { ...prev.post, caption: nextCaption } }
+          : prev
+      )
+      setEditingPostId(null)
+      setEditCaptionDraft('')
+    } catch {
+      setEditError('Network error — please try again.')
+    } finally {
+      setSavingEdit(false)
+    }
+  }
+
+  async function handleSaveOrShareMedia(media: FeedMediaItem) {
+    if (!media.fullUrl || savingMedia) return
+    const url = media.fullUrl
+    const ext = media.kind === 'video' ? 'mp4' : 'jpg'
+    const filename = `arya-christa-wedding-${media.id}.${ext}`
+
+    const triggerDownload = () => {
+      const a = document.createElement('a')
+      a.href = url
+      a.download = filename
+      a.rel = 'noopener'
+      document.body.appendChild(a)
+      a.click()
+      document.body.removeChild(a)
+    }
+
+    // Use native Web Share with File when supported (lets iOS Safari/PWA save straight to Photos)
+    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function' && typeof navigator.canShare === 'function') {
+      setSavingMedia(true)
+      try {
+        const res = await fetch(url)
+        if (res.ok) {
+          const blob = await res.blob()
+          const file = new File([blob], filename, {
+            type: blob.type || (media.kind === 'video' ? 'video/mp4' : 'image/jpeg'),
+          })
+          if (navigator.canShare({ files: [file] })) {
+            await navigator.share({ files: [file] })
+            return
+          }
+        }
+      } catch (err) {
+        if ((err as { name?: string })?.name === 'AbortError') {
+          return
+        }
+      } finally {
+        setSavingMedia(false)
+      }
+    }
+
+    triggerDownload()
   }
 
   async function handleDeletePost(postId: string) {
@@ -1118,13 +1207,28 @@ export default function FeedClient({
                 </div>
 
                 {post.canEdit && (
-                  <button
-                    type="button"
-                    onClick={() => handleDeletePost(post.id)}
-                    className="text-xs font-karla text-zinc-400 hover:text-red-600 transition-colors cursor-pointer"
-                  >
-                    Delete
-                  </button>
+                  <div className="flex items-center gap-3 shrink-0">
+                    {editingPostId !== post.id && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingPostId(post.id)
+                          setEditCaptionDraft(post.caption ?? '')
+                          setEditError(null)
+                        }}
+                        className="text-xs font-karla text-zinc-400 hover:text-black transition-colors cursor-pointer"
+                      >
+                        Edit
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => handleDeletePost(post.id)}
+                      className="text-xs font-karla text-zinc-400 hover:text-red-600 transition-colors cursor-pointer"
+                    >
+                      Delete
+                    </button>
+                  </div>
                 )}
               </div>
 
@@ -1273,8 +1377,53 @@ export default function FeedClient({
                 </div>
               )}
 
+              {/* Inline caption/note editor */}
+              {editingPostId === post.id && (
+                <div className="px-5 pb-2 pt-1 space-y-2">
+                  <textarea
+                    value={editCaptionDraft}
+                    onChange={(e) => {
+                      setEditCaptionDraft(e.target.value)
+                      if (editError) setEditError(null)
+                    }}
+                    placeholder={
+                      post.media.length === 0 ? 'Write your note...' : 'Add a caption...'
+                    }
+                    rows={post.media.length === 0 ? 3 : 2}
+                    maxLength={2000}
+                    autoFocus
+                    className="w-full px-3 py-2 rounded-xl border border-sage focus:outline-none font-karla text-sm text-black bg-white"
+                  />
+                  {editError && (
+                    <p className="text-xs font-karla text-red-600">{editError}</p>
+                  )}
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={savingEdit}
+                      onClick={() => handleSavePostEdit(post)}
+                      className="px-3.5 py-1.5 rounded-lg bg-sage text-white text-xs font-karla font-medium hover:opacity-95 cursor-pointer disabled:opacity-50"
+                    >
+                      {savingEdit ? 'Saving…' : 'Save'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={savingEdit}
+                      onClick={() => {
+                        setEditingPostId(null)
+                        setEditCaptionDraft('')
+                        setEditError(null)
+                      }}
+                      className="px-3 py-1.5 rounded-lg border border-zinc-200 text-xs font-karla text-zinc-600 hover:text-black cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              )}
+
               {/* Text-only post body */}
-              {post.media.length === 0 && post.caption && (
+              {editingPostId !== post.id && post.media.length === 0 && post.caption && (
                 <div className="px-5 pb-2 pt-0.5">
                   <p
                     className={`font-karla text-zinc-900 whitespace-pre-wrap leading-relaxed ${
@@ -1288,7 +1437,7 @@ export default function FeedClient({
 
               {/* Caption, tags, actions, comments */}
               <div className="px-5 py-4 space-y-3">
-                {post.media.length > 0 && post.caption && (
+                {editingPostId !== post.id && post.media.length > 0 && post.caption && (
                   <p className="font-karla text-sm text-zinc-800 whitespace-pre-wrap leading-relaxed">
                     {post.caption}
                   </p>
@@ -1459,88 +1608,19 @@ export default function FeedClient({
         </div>
       )}
 
-      {/* Lightbox modal */}
+      {/* Lightbox modal (Embla carousel with swipe, keyboard, tagging, and Share/Save) */}
       {lightbox && (
-        <div
-          className="fixed inset-0 z-[120] bg-black/90 flex flex-col items-center justify-center p-4"
-          onClick={() => setLightbox(null)}
-        >
-          <div
-            className="relative max-w-5xl w-full flex flex-col items-center gap-4"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="w-full flex items-center justify-between text-white font-karla text-sm">
-              <span>
-                {lightbox.post.postedByName} · {lightbox.mediaIndex + 1} / {lightbox.post.media.length}
-              </span>
-              <div className="flex items-center gap-4">
-                {lightbox.post.media[lightbox.mediaIndex]?.fullUrl && (
-                  <a
-                    href={lightbox.post.media[lightbox.mediaIndex].fullUrl ?? '#'}
-                    download
-                    className="text-xs px-3 py-1.5 rounded-full bg-white/15 hover:bg-white/25 transition-colors"
-                  >
-                    Download full res
-                  </a>
-                )}
-                <button
-                  type="button"
-                  onClick={() => setLightbox(null)}
-                  className="text-lg px-2 cursor-pointer"
-                  aria-label="Close"
-                >
-                  ✕
-                </button>
-              </div>
-            </div>
-
-            {lightbox.post.media[lightbox.mediaIndex] && (
-              <PhotoTagOverlay
-                key={lightbox.post.media[lightbox.mediaIndex].id}
-                media={lightbox.post.media[lightbox.mediaIndex]}
-                guestDirectory={guestDirectory}
-                onTagAdded={handleTagAdded}
-                onTagRemoved={handleTagRemoved}
-              />
-            )}
-
-            {lightbox.post.media.length > 1 && (
-              <div className="flex items-center gap-4">
-                <button
-                  type="button"
-                  onClick={() =>
-                    setLightbox((prev) =>
-                      prev
-                        ? {
-                            ...prev,
-                            mediaIndex:
-                              (prev.mediaIndex - 1 + prev.post.media.length) %
-                              prev.post.media.length,
-                          }
-                        : null
-                    )
-                  }
-                  className="px-4 py-1.5 rounded-full bg-white/15 text-white text-sm font-karla hover:bg-white/25 cursor-pointer"
-                >
-                  ← Prev
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    setLightbox((prev) =>
-                      prev
-                        ? { ...prev, mediaIndex: (prev.mediaIndex + 1) % prev.post.media.length }
-                        : null
-                    )
-                  }
-                  className="px-4 py-1.5 rounded-full bg-white/15 text-white text-sm font-karla hover:bg-white/25 cursor-pointer"
-                >
-                  Next →
-                </button>
-              </div>
-            )}
-          </div>
-        </div>
+        <LightboxModal
+          key={lightbox.post.id}
+          post={lightbox.post}
+          initialIndex={lightbox.mediaIndex}
+          guestDirectory={guestDirectory}
+          savingMedia={savingMedia}
+          onClose={() => setLightbox(null)}
+          onSaveOrShare={handleSaveOrShareMedia}
+          onTagAdded={handleTagAdded}
+          onTagRemoved={handleTagRemoved}
+        />
       )}
     </div>
   )
