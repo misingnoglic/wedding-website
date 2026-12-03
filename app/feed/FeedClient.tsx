@@ -90,6 +90,7 @@ export default function FeedClient({
   const [commentDrafts, setCommentDrafts] = useState<Record<string, string>>({})
   const [submittingComment, setSubmittingComment] = useState<Record<string, boolean>>({})
   const [likeInFlight, setLikeInFlight] = useState<Record<string, boolean>>({})
+  const [expandedLikes, setExpandedLikes] = useState<Record<string, boolean>>({})
 
   // Poll Mux video status every 3s while any visible video is still preparing
   const preparingVideoKey = posts
@@ -279,7 +280,16 @@ export default function FeedClient({
 
     const prevLiked = target.likedByMe
     const prevCount = target.likeCount
+    const prevLikedBy = target.likedBy ?? []
     const nextLiked = !prevLiked
+    const nextLikedBy = activeGuest
+      ? nextLiked
+        ? [
+            { id: activeGuest.id, name: activeGuest.name },
+            ...prevLikedBy.filter((g) => g.id !== activeGuest.id),
+          ]
+        : prevLikedBy.filter((g) => g.id !== activeGuest.id)
+      : prevLikedBy
 
     setLikeInFlight((prev) => ({ ...prev, [postId]: true }))
     setPosts((prev) =>
@@ -289,6 +299,7 @@ export default function FeedClient({
               ...p,
               likedByMe: nextLiked,
               likeCount: nextLiked ? prevCount + 1 : Math.max(0, prevCount - 1),
+              likedBy: nextLikedBy,
             }
           : p
       )
@@ -309,14 +320,18 @@ export default function FeedClient({
       } else {
         setPosts((prev) =>
           prev.map((p) =>
-            p.id === postId ? { ...p, likedByMe: prevLiked, likeCount: prevCount } : p
+            p.id === postId
+              ? { ...p, likedByMe: prevLiked, likeCount: prevCount, likedBy: prevLikedBy }
+              : p
           )
         )
       }
     } catch {
       setPosts((prev) =>
         prev.map((p) =>
-          p.id === postId ? { ...p, likedByMe: prevLiked, likeCount: prevCount } : p
+          p.id === postId
+            ? { ...p, likedByMe: prevLiked, likeCount: prevCount, likedBy: prevLikedBy }
+            : p
         )
       )
     } finally {
@@ -1157,23 +1172,84 @@ export default function FeedClient({
                 })()}
 
                 {/* Like bar */}
-                <div className="flex items-center gap-4 pt-1 border-t border-zinc-100">
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 pt-1 border-t border-zinc-100">
                   <button
                     type="button"
                     onClick={() => handleToggleLike(post.id)}
+                    aria-label={post.likedByMe ? 'Unlike post' : 'Like post'}
                     className={`inline-flex items-center gap-1.5 text-sm font-karla transition-colors cursor-pointer ${
                       post.likedByMe ? 'text-rose-600 font-medium' : 'text-zinc-500 hover:text-black'
                     }`}
                   >
                     <span>{post.likedByMe ? '♥' : '♡'}</span>
-                    <span>
-                      {post.likeCount} {post.likeCount === 1 ? 'like' : 'likes'}
-                    </span>
+                    <span>{post.likedByMe ? 'Liked' : 'Like'}</span>
                   </button>
                   <span className="text-xs font-karla text-zinc-400">
                     {post.comments.length} {post.comments.length === 1 ? 'comment' : 'comments'}
                   </span>
                 </div>
+
+                {/* Inline "Liked by ..." summary */}
+                {post.likeCount > 0 && (() => {
+                  const likers = post.likedBy ?? []
+                  const isExpanded = Boolean(expandedLikes[post.id])
+                  if (likers.length === 0) {
+                    return (
+                      <p className="text-xs font-karla text-zinc-500">
+                        {post.likeCount} {post.likeCount === 1 ? 'like' : 'likes'}
+                      </p>
+                    )
+                  }
+                  const hiddenCount = likers.length - 2
+                  return (
+                    <p className="text-xs font-karla text-zinc-600 leading-relaxed">
+                      Liked by{' '}
+                      {isExpanded || likers.length <= 2 ? (
+                        <>
+                          {likers.map((g, i) => (
+                            <span key={g.id}>
+                              {i > 0 &&
+                                (i === likers.length - 1
+                                  ? likers.length === 2
+                                    ? ' and '
+                                    : ', and '
+                                  : ', ')}
+                              <span className="font-medium text-black">{g.name}</span>
+                            </span>
+                          ))}
+                          {isExpanded && likers.length > 2 && (
+                            <>
+                              {' '}
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setExpandedLikes((prev) => ({ ...prev, [post.id]: false }))
+                                }
+                                className="text-zinc-400 hover:text-black underline underline-offset-2 cursor-pointer"
+                              >
+                                less
+                              </button>
+                            </>
+                          )}
+                        </>
+                      ) : (
+                        <>
+                          <span className="font-medium text-black">{likers[0].name}</span>,{' '}
+                          <span className="font-medium text-black">{likers[1].name}</span>, and{' '}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setExpandedLikes((prev) => ({ ...prev, [post.id]: true }))
+                            }
+                            className="font-medium text-black hover:underline underline-offset-2 cursor-pointer"
+                          >
+                            {hiddenCount} {hiddenCount === 1 ? 'other' : 'others'}
+                          </button>
+                        </>
+                      )}
+                    </p>
+                  )
+                })()}
 
                 {/* Comments */}
                 {post.comments.length > 0 && (

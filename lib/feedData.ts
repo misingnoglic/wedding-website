@@ -78,6 +78,7 @@ export interface FeedPostItem {
   canEdit: boolean
   likeCount: number
   likedByMe: boolean
+  likedBy: Array<{ id: string; name: string }>
   media: FeedMediaItem[]
   comments: FeedCommentItem[]
 }
@@ -208,7 +209,11 @@ export async function loadFeedPosts(options: FeedFilterOptions): Promise<{
         },
       },
       likes: {
-        select: { guestId: true },
+        orderBy: { createdAt: 'desc' },
+        select: {
+          guestId: true,
+          guest: { select: { id: true, name: true } },
+        },
       },
       comments: {
         where: { hiddenAt: null },
@@ -349,6 +354,7 @@ export async function loadFeedPosts(options: FeedFilterOptions): Promise<{
         likedByMe: options.viewerGuestId
           ? post.likes.some((l) => l.guestId === options.viewerGuestId)
           : false,
+        likedBy: post.likes.map((l) => ({ id: l.guest.id, name: l.guest.name })),
         media,
         comments: post.comments.map((c) => ({
           id: c.id,
