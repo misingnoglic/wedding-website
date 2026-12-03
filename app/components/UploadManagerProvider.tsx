@@ -331,6 +331,23 @@ export default function UploadManagerProvider({ children }: { children: React.Re
     return () => clearTimeout(timer)
   }, [activeBatch])
 
+  // Warn before closing/reloading the tab while photos or videos are actively uploading
+  const hasActiveUploads =
+    isPublishingDraft ||
+    activeBatch?.phase === 'uploading' ||
+    draftItems.some(
+      (i) => i.status === 'queued' || i.status === 'preparing' || i.status === 'uploading'
+    )
+  useEffect(() => {
+    if (!hasActiveUploads) return
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault()
+      e.returnValue = ''
+    }
+    window.addEventListener('beforeunload', handleBeforeUnload)
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload)
+  }, [hasActiveUploads])
+
   const startPhotoTask = useCallback(
     async (item: DraftUploadItem, precomputedHash: string, useOriginal: boolean) => {
       const controller = controllersRef.current.get(item.clientId)
