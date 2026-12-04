@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import MuxPlayer from '@mux/mux-player-react'
+import { toast } from 'sonner'
 import {
   ArrowUp,
   Camera,
@@ -399,6 +400,7 @@ export default function FeedClient({
         setSelectedEvent('AUTO')
         setShowEventPicker(false)
         setTextComposerOpen(false)
+        toast.success('Note posted')
       } catch {
         setTextError('Network error — please try again.')
       } finally {
@@ -564,6 +566,7 @@ export default function FeedClient({
       )
       setEditingPostId(null)
       setEditCaptionDraft('')
+      toast.success('Post updated')
     } catch {
       setEditError('Network error — please try again.')
     } finally {
