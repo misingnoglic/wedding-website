@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react'
 import MuxPlayer from '@mux/mux-player-react'
 import { toast } from 'sonner'
+import { AnimatePresence, MotionConfig, motion } from 'motion/react'
 import {
   ArrowUp,
   Camera,
@@ -711,6 +712,7 @@ export default function FeedClient({
     )
 
   return (
+    <MotionConfig reducedMotion="user">
     <div className="space-y-8" data-guest-count={totalKnownGuests}>
       {/* Top toolbar: Posting as + View toggle */}
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -808,7 +810,12 @@ export default function FeedClient({
             </button>
           </div>
         ) : (
-          <div className="bg-white/90 backdrop-blur-md rounded-2xl p-5 md:p-6 border border-zinc-200/80 shadow-sm space-y-4">
+          <motion.div
+            initial={{ opacity: 0, y: -6 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.18, ease: 'easeOut' }}
+            className="bg-white/90 backdrop-blur-md rounded-2xl p-5 md:p-6 border border-zinc-200/80 shadow-sm space-y-4"
+          >
             <div className="flex items-center justify-between text-sm font-karla">
               <span className="text-black font-medium">
                 {draftItems.length === 0
@@ -1071,37 +1078,45 @@ export default function FeedClient({
                         : `Post ${count} ${noun}`
                     })()}
             </button>
-          </div>
+          </motion.div>
         )}
       </form>
 
       {/* Floating new-posts pill when scrolled down */}
-      {pendingNewPosts.length > 0 && (
-        <div className="sticky top-4 z-30 flex justify-center pointer-events-none">
-          <button
-            type="button"
-            onClick={flushPendingNewPosts}
-            className="pointer-events-auto inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-black text-white text-xs font-karla font-medium shadow-lg hover:bg-zinc-800 transition-colors cursor-pointer"
-          >
-            <ArrowUp className="w-3.5 h-3.5" strokeWidth={2} />
-            <span>
-              {pendingNewPosts.length} new {pendingNewPosts.length === 1 ? 'post' : 'posts'}
-            </span>
-          </button>
-        </div>
-      )}
+      <AnimatePresence>
+        {pendingNewPosts.length > 0 && (
+          <div className="sticky top-4 z-30 flex justify-center pointer-events-none">
+            <motion.button
+              type="button"
+              initial={{ opacity: 0, y: -12, scale: 0.95 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: -12, scale: 0.95 }}
+              transition={{ type: 'spring', stiffness: 420, damping: 28 }}
+              onClick={flushPendingNewPosts}
+              className="pointer-events-auto inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-black text-white text-xs font-karla font-medium shadow-lg hover:bg-zinc-800 transition-colors cursor-pointer"
+            >
+              <ArrowUp className="w-3.5 h-3.5" strokeWidth={2} />
+              <span>
+                {pendingNewPosts.length} new {pendingNewPosts.length === 1 ? 'post' : 'posts'}
+              </span>
+            </motion.button>
+          </div>
+        )}
+      </AnimatePresence>
 
       {/* Tag your photos (recent upload or up to 2 untagged faces from your photos on refresh) */}
-      {!dismissedTagPrompt && (
-        <WhosInThisPanel
-          mediaIds={recentUploadMediaIds}
-          guestDirectory={guestDirectory}
-          onDismiss={() => {
-            setRecentUploadMediaIds([])
-            setDismissedTagPrompt(true)
-          }}
-        />
-      )}
+      <AnimatePresence>
+        {!dismissedTagPrompt && (
+          <WhosInThisPanel
+            mediaIds={recentUploadMediaIds}
+            guestDirectory={guestDirectory}
+            onDismiss={() => {
+              setRecentUploadMediaIds([])
+              setDismissedTagPrompt(true)
+            }}
+          />
+        )}
+      </AnimatePresence>
 
       {/* Pinned posts row (up to 3) */}
       {pinnedPosts.length > 0 && (
@@ -1163,10 +1178,15 @@ export default function FeedClient({
         />
       ) : (
         <div className="space-y-6">
+          <AnimatePresence initial={false}>
           {posts.map((post) => (
-            <article
+            <motion.article
               key={post.id}
               id={`post-${post.id}`}
+              initial={{ opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -8 }}
+              transition={{ duration: 0.22, ease: 'easeOut' }}
               className="bg-white/95 rounded-2xl border border-zinc-200/80 shadow-sm overflow-hidden"
             >
               {/* Post header */}
@@ -1477,11 +1497,18 @@ export default function FeedClient({
                       post.likedByMe ? 'text-rose-600 font-medium' : 'text-zinc-500 hover:text-black'
                     }`}
                   >
-                    <Heart
-                      className="w-4 h-4"
-                      strokeWidth={1.75}
-                      fill={post.likedByMe ? 'currentColor' : 'none'}
-                    />
+                    <motion.span
+                      className="inline-flex"
+                      whileTap={{ scale: 0.8 }}
+                      animate={{ scale: post.likedByMe ? [1, 1.32, 1] : 1 }}
+                      transition={{ duration: 0.24, ease: 'easeOut' }}
+                    >
+                      <Heart
+                        className="w-4 h-4"
+                        strokeWidth={1.75}
+                        fill={post.likedByMe ? 'currentColor' : 'none'}
+                      />
+                    </motion.span>
                     <span>{post.likedByMe ? 'Liked' : 'Like'}</span>
                   </button>
                   <span className="inline-flex items-center gap-1.5 text-xs font-karla text-zinc-400">
@@ -1600,8 +1627,9 @@ export default function FeedClient({
                   </button>
                 </form>
               </div>
-            </article>
+            </motion.article>
           ))}
+          </AnimatePresence>
         </div>
       )}
 
@@ -1620,19 +1648,22 @@ export default function FeedClient({
       )}
 
       {/* Lightbox modal (Embla carousel with swipe, keyboard, tagging, and Share/Save) */}
-      {lightbox && (
-        <LightboxModal
-          key={lightbox.post.id}
-          post={lightbox.post}
-          initialIndex={lightbox.mediaIndex}
-          guestDirectory={guestDirectory}
-          savingMedia={savingMedia}
-          onClose={() => setLightbox(null)}
-          onSaveOrShare={handleSaveOrShareMedia}
-          onTagAdded={handleTagAdded}
-          onTagRemoved={handleTagRemoved}
-        />
-      )}
+      <AnimatePresence>
+        {lightbox && (
+          <LightboxModal
+            key={lightbox.post.id}
+            post={lightbox.post}
+            initialIndex={lightbox.mediaIndex}
+            guestDirectory={guestDirectory}
+            savingMedia={savingMedia}
+            onClose={() => setLightbox(null)}
+            onSaveOrShare={handleSaveOrShareMedia}
+            onTagAdded={handleTagAdded}
+            onTagRemoved={handleTagRemoved}
+          />
+        )}
+      </AnimatePresence>
     </div>
+    </MotionConfig>
   )
 }

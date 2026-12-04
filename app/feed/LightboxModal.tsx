@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react'
 import useEmblaCarousel from 'embla-carousel-react'
 import { ChevronLeft, ChevronRight, Share, X } from 'lucide-react'
+import { motion } from 'motion/react'
 import type {
   FeedMediaItem,
   FeedPostItem,
@@ -89,7 +90,11 @@ export default function LightboxModal({
   const activeMedia = post.media[currentIndex] ?? post.media[0]
 
   return (
-    <div
+    <motion.div
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      transition={{ duration: 0.16 }}
       className="fixed inset-0 z-[120] bg-black/90 flex flex-col items-center justify-center p-4"
       onPointerDown={(e) => {
         backdropPressRef.current = e.target === e.currentTarget
@@ -101,7 +106,11 @@ export default function LightboxModal({
         backdropPressRef.current = false
       }}
     >
-      <div
+      <motion.div
+        initial={{ opacity: 0, scale: 0.97 }}
+        animate={{ opacity: 1, scale: 1 }}
+        exit={{ opacity: 0, scale: 0.97 }}
+        transition={{ duration: 0.18, ease: 'easeOut' }}
         className="relative max-w-5xl w-full flex flex-col items-center gap-4"
         onClick={(e) => e.stopPropagation()}
       >
@@ -171,7 +180,7 @@ export default function LightboxModal({
             </button>
           </div>
         )}
-      </div>
-    </div>
+      </motion.div>
+    </motion.div>
   )
 }
