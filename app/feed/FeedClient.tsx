@@ -21,6 +21,7 @@ import { eventLabel, WEDDING_EVENTS } from '@/lib/feedEvents'
 import { useUploadManager } from '@/app/components/UploadManagerProvider'
 import WhosInThisPanel from './WhosInThisPanel'
 import LightboxModal from './LightboxModal'
+import FeedPhotoGrid from './FeedPhotoGrid'
 
 interface PartyGuest {
   id: string
@@ -1153,35 +1154,10 @@ export default function FeedClient({
           </p>
         </div>
       ) : viewMode === 'grid' ? (
-        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-          {allGridMedia.map(({ post, media, mediaIndex }) => (
-            <button
-              key={media.id}
-              type="button"
-              onClick={() => setLightbox({ post, mediaIndex })}
-              className="aspect-square rounded-xl overflow-hidden bg-zinc-100 relative group cursor-pointer"
-            >
-              {media.thumbUrl ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img
-                  src={media.thumbUrl}
-                  alt={post.caption || 'Wedding photo'}
-                  loading="lazy"
-                  className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
-                />
-              ) : (
-                <div className="w-full h-full flex items-center justify-center text-xs font-karla text-zinc-400">
-                  Processing...
-                </div>
-              )}
-              {media.tags.length > 0 && (
-                <span className="absolute bottom-1.5 left-1.5 px-2 py-0.5 rounded-full bg-black/60 text-white text-[11px] font-karla">
-                  {media.tags.length} tagged
-                </span>
-              )}
-            </button>
-          ))}
-        </div>
+        <FeedPhotoGrid
+          items={allGridMedia}
+          onSelect={(post, mediaIndex) => setLightbox({ post, mediaIndex })}
+        />
       ) : (
         <div className="space-y-6">
           {posts.map((post) => (
