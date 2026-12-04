@@ -2,6 +2,7 @@
 
 import { useRef, useState } from 'react'
 import MuxPlayer from '@mux/mux-player-react'
+import { Check, UserPlus, X } from 'lucide-react'
 import type { FeedFaceItem, FeedMediaItem, FeedTagItem, GuestDirectoryItem } from '@/lib/feedData'
 
 export default function PhotoTagOverlay({
@@ -181,7 +182,7 @@ export default function PhotoTagOverlay({
               className="text-white/70 hover:text-white cursor-pointer"
               aria-label={`Remove ${t.guestName}`}
             >
-              ✕
+              <X className="w-3 h-3" strokeWidth={2} />
             </button>
           </span>
         ))}
@@ -192,11 +193,21 @@ export default function PhotoTagOverlay({
             setActiveFace(null)
             setSearch('')
           }}
-          className={`px-3 py-1 rounded-full text-xs font-karla hover:opacity-90 cursor-pointer ${
+          className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-karla hover:opacity-90 cursor-pointer ${
             taggingMode ? 'bg-white text-black font-medium' : 'bg-sage text-white'
           }`}
         >
-          {taggingMode ? 'Done tagging' : '+ Tag someone'}
+          {taggingMode ? (
+            <>
+              <Check className="w-3.5 h-3.5" strokeWidth={2} />
+              <span>Done tagging</span>
+            </>
+          ) : (
+            <>
+              <UserPlus className="w-3.5 h-3.5" strokeWidth={1.75} />
+              <span>Tag someone</span>
+            </>
+          )}
         </button>
       </div>
 
@@ -232,9 +243,10 @@ export default function PhotoTagOverlay({
                 setActiveFace(null)
                 setSearch('')
               }}
-              className="text-xs text-zinc-400 hover:text-black cursor-pointer"
+              className="text-zinc-400 hover:text-black cursor-pointer"
+              aria-label="Close tag picker"
             >
-              ✕
+              <X className="w-4 h-4" strokeWidth={1.75} />
             </button>
           </div>
           <input

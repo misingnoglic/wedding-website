@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useState } from 'react'
+import { X } from 'lucide-react'
 import type { GuestDirectoryItem } from '@/lib/feedData'
 import FaceCropThumb from '@/app/components/FaceCropThumb'
 
@@ -107,9 +108,10 @@ export default function WhosInThisPanel({
         <button
           type="button"
           onClick={onDismiss}
-          className="text-xs font-karla text-zinc-400 hover:text-black cursor-pointer"
+          className="inline-flex items-center gap-1 text-xs font-karla text-zinc-400 hover:text-black cursor-pointer"
         >
-          Done ✕
+          <span>Done</span>
+          <X className="w-3.5 h-3.5" strokeWidth={1.75} />
         </button>
       </div>
 

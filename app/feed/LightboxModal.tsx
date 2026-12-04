@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import useEmblaCarousel from 'embla-carousel-react'
+import { ChevronLeft, ChevronRight, Share, X } from 'lucide-react'
 import type {
   FeedMediaItem,
   FeedPostItem,
@@ -114,18 +115,19 @@ export default function LightboxModal({
                 type="button"
                 disabled={savingMedia}
                 onClick={() => onSaveOrShare(activeMedia)}
-                className="text-xs px-3 py-1.5 rounded-full bg-white/15 hover:bg-white/25 transition-colors cursor-pointer disabled:opacity-60"
+                className="inline-flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-full bg-white/15 hover:bg-white/25 transition-colors cursor-pointer disabled:opacity-60"
               >
-                {savingMedia ? 'Preparing…' : 'Save / Share'}
+                <Share className="w-3.5 h-3.5" strokeWidth={1.75} />
+                <span>{savingMedia ? 'Preparing…' : 'Save / Share'}</span>
               </button>
             )}
             <button
               type="button"
               onClick={onClose}
-              className="text-lg px-2 cursor-pointer"
+              className="p-1.5 rounded-full hover:bg-white/15 transition-colors cursor-pointer"
               aria-label="Close"
             >
-              ✕
+              <X className="w-5 h-5" strokeWidth={1.75} />
             </button>
           </div>
         </div>
@@ -150,20 +152,22 @@ export default function LightboxModal({
         </div>
 
         {post.media.length > 1 && (
-          <div className="flex items-center gap-4">
+          <div className="flex items-center gap-3">
             <button
               type="button"
               onClick={() => emblaApi?.scrollPrev()}
-              className="px-4 py-1.5 rounded-full bg-white/15 text-white text-sm font-karla hover:bg-white/25 cursor-pointer"
+              className="inline-flex items-center gap-1 px-4 py-1.5 rounded-full bg-white/15 text-white text-sm font-karla hover:bg-white/25 transition-colors cursor-pointer"
             >
-              ← Prev
+              <ChevronLeft className="w-4 h-4" strokeWidth={1.75} />
+              <span>Prev</span>
             </button>
             <button
               type="button"
               onClick={() => emblaApi?.scrollNext()}
-              className="px-4 py-1.5 rounded-full bg-white/15 text-white text-sm font-karla hover:bg-white/25 cursor-pointer"
+              className="inline-flex items-center gap-1 px-4 py-1.5 rounded-full bg-white/15 text-white text-sm font-karla hover:bg-white/25 transition-colors cursor-pointer"
             >
-              Next →
+              <span>Next</span>
+              <ChevronRight className="w-4 h-4" strokeWidth={1.75} />
             </button>
           </div>
         )}
