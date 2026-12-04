@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import { X } from 'lucide-react'
+import { AnimatePresence, motion } from 'motion/react'
 import type { GuestDirectoryItem } from '@/lib/feedData'
 import FaceCropThumb from '@/app/components/FaceCropThumb'
 
@@ -102,7 +103,13 @@ export default function WhosInThisPanel({
   }
 
   return (
-    <div className="bg-white/95 rounded-2xl border border-sage/40 p-5 shadow-sm space-y-3">
+    <motion.div
+      initial={{ opacity: 0, y: -8 }}
+      animate={{ opacity: 1, y: 0 }}
+      exit={{ opacity: 0, y: -8 }}
+      transition={{ duration: 0.2, ease: 'easeOut' }}
+      className="bg-white/95 rounded-2xl border border-sage/40 p-5 shadow-sm space-y-3"
+    >
       <div className="flex items-center justify-between gap-3">
         <h3 className="font-sans text-lg text-black">Tag your photos</h3>
         <button
@@ -116,6 +123,7 @@ export default function WhosInThisPanel({
       </div>
 
       <div className="space-y-2.5">
+        <AnimatePresence initial={false}>
         {remainingQuestions.map((q) => {
           const query = (searchByFace[q.faceId] ?? '').toLowerCase().trim()
           const matches = query
@@ -123,8 +131,13 @@ export default function WhosInThisPanel({
             : []
 
           return (
-            <div
+            <motion.div
               key={q.faceId}
+              layout
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, height: 0, marginTop: 0, paddingTop: 0, paddingBottom: 0, overflow: 'hidden' }}
+              transition={{ duration: 0.18 }}
               className="flex items-center gap-3 p-3 rounded-xl bg-zinc-50 border border-zinc-200/70"
             >
               <FaceCropThumb
@@ -193,10 +206,11 @@ export default function WhosInThisPanel({
               >
                 Skip
               </button>
-            </div>
+            </motion.div>
           )
         })}
+        </AnimatePresence>
       </div>
-    </div>
+    </motion.div>
   )
 }
