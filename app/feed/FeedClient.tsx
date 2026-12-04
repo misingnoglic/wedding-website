@@ -21,6 +21,7 @@ import { eventLabel, WEDDING_EVENTS } from '@/lib/feedEvents'
 import { useUploadManager } from '@/app/components/UploadManagerProvider'
 import WhosInThisPanel from './WhosInThisPanel'
 import LightboxModal from './LightboxModal'
+import { MUX_PLAYER_BRAND_PROPS, MUX_PLAYER_CLEAN_STYLE } from './muxPlayerTheme'
 
 interface PartyGuest {
   id: string
@@ -1288,6 +1289,7 @@ export default function FeedClient({
                             }`}
                           >
                             <MuxPlayer
+                              {...MUX_PLAYER_BRAND_PROPS}
                               playbackId={m.muxPlaybackId}
                               tokens={
                                 m.muxPlaybackToken
@@ -1304,12 +1306,14 @@ export default function FeedClient({
                               style={
                                 post.media.length === 1
                                   ? {
+                                      ...MUX_PLAYER_CLEAN_STYLE,
                                       width: '100%',
                                       height: isPortrait ? 'min(75vh, 34rem)' : 'auto',
                                       maxHeight: '34rem',
                                       '--media-object-fit': 'contain',
                                     }
                                   : {
+                                      ...MUX_PLAYER_CLEAN_STYLE,
                                       width: '100%',
                                       height: '100%',
                                       '--media-object-fit': 'cover',
