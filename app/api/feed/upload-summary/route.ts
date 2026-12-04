@@ -106,6 +106,7 @@ export async function GET(req: Request) {
 
     for (const f of m.faces) {
       if (taggedFaceIds.has(f.id)) continue
+      if (f.group && f.group.kind !== 'person') continue
       const declined = new Set(f.declines.map((d) => d.guestId))
 
       const groupGuestId = f.group?.guestId ?? null

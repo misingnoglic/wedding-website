@@ -92,6 +92,15 @@ export default function WhosInThisPanel({
     }
   }
 
+  async function handleNotAGuest(q: QuestionItem) {
+    setAnsweredFaceIds((prev) => new Set(prev).add(q.faceId))
+    await fetch('/api/feed/faces/not-a-guest', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ faceId: q.faceId }),
+    })
+  }
+
   if (!summary || !summary.done) {
     return null
   }
@@ -186,13 +195,22 @@ export default function WhosInThisPanel({
                   </>
                 )}
               </div>
-              <button
-                type="button"
-                onClick={() => setAnsweredFaceIds((prev) => new Set(prev).add(q.faceId))}
-                className="text-xs font-karla text-zinc-400 hover:text-black shrink-0 cursor-pointer"
-              >
-                Skip
-              </button>
+              <div className="flex flex-col sm:flex-row items-end sm:items-center gap-1.5 sm:gap-3 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => handleNotAGuest(q)}
+                  className="text-xs font-karla text-zinc-400 hover:text-black whitespace-nowrap cursor-pointer"
+                >
+                  Not a guest
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAnsweredFaceIds((prev) => new Set(prev).add(q.faceId))}
+                  className="text-xs font-karla text-zinc-400 hover:text-black cursor-pointer"
+                >
+                  Skip
+                </button>
+              </div>
             </div>
           )
         })}
