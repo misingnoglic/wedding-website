@@ -4,6 +4,7 @@ import { useRef, useState } from 'react'
 import MuxPlayer from '@mux/mux-player-react'
 import { Check, UserPlus, X } from 'lucide-react'
 import type { FeedFaceItem, FeedMediaItem, FeedTagItem, GuestDirectoryItem } from '@/lib/feedData'
+import { MUX_PLAYER_BRAND_PROPS, MUX_PLAYER_CLEAN_STYLE } from './muxPlayerTheme'
 
 export default function PhotoTagOverlay({
   media,
@@ -76,6 +77,7 @@ export default function PhotoTagOverlay({
         <div className="w-full max-w-3xl mx-auto rounded-xl overflow-hidden bg-black">
           {media.muxPlaybackId && media.muxStatus === 'ready' ? (
             <MuxPlayer
+              {...MUX_PLAYER_BRAND_PROPS}
               playbackId={media.muxPlaybackId}
               tokens={
                 media.muxPlaybackToken
@@ -98,6 +100,7 @@ export default function PhotoTagOverlay({
                 })
               }}
               style={{
+                ...MUX_PLAYER_CLEAN_STYLE,
                 width: '100%',
                 height: 'min(68vh, 38rem)',
                 '--media-object-fit': 'contain',
