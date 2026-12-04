@@ -86,6 +86,25 @@ export default function MessagesTab({
     initialTarget && 'phone' in initialTarget ? initialTarget.phone : null
   )
   const [isPanelOpen, setIsPanelOpen] = useState(false)
+  const [composeCounter, setComposeCounter] = useState(0)
+  const [prevInitialTarget, setPrevInitialTarget] = useState(initialTarget)
+  if (initialTarget !== prevInitialTarget) {
+    setPrevInitialTarget(initialTarget)
+    if (initialTarget) {
+      if ('compose' in initialTarget) {
+        const nextId = composeCounter + 1
+        setComposeCounter(nextId)
+        setPane({ kind: 'compose', request: initialTarget.compose, id: nextId })
+        setIsPanelOpen(false)
+      } else {
+        setNewConversationPhone(initialTarget.phone)
+        setListView('conversations')
+        setPane({ kind: 'thread', phoneKey: getPhoneKey(initialTarget.phone) })
+        setSendError(null)
+        setIsPanelOpen(false)
+      }
+    }
+  }
   const isDesktop = useMediaQuery('(min-width: 1024px)')
   const selectedKey = pane.kind === 'thread' ? pane.phoneKey : null
 
@@ -145,11 +164,21 @@ export default function MessagesTab({
     setMessagesByKey((prev) => ({ ...prev, [phoneKey]: messages }))
   }, [])
 
-  // Load the conversation opened from a link (e.g. a push notification)
-  const initialKeyRef = useRef(selectedKey)
+  // Load the conversation opened from a link (e.g. a push notification), on mount or when re-targeted while open
   useEffect(() => {
-    if (initialKeyRef.current) loadMessages(initialKeyRef.current)
-  }, [loadMessages])
+    if (!initialTarget || !('phone' in initialTarget)) return
+    let cancelled = false
+    const phoneKey = getPhoneKey(initialTarget.phone)
+    getThreadMessagesAction(phoneKey).then((messages) => {
+      if (!cancelled) setMessagesByKey((prev) => ({ ...prev, [phoneKey]: messages }))
+    })
+    getInboxThreadsAction().then((threads) => {
+      if (!cancelled) setThreads(threads)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [initialTarget])
 
   // Any outbound text on screen still in flight? Then ask Twilio directly, since status callbacks
   // don't arrive for texts sent from localhost

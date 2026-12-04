@@ -137,22 +137,69 @@ self.addEventListener('push', function (event) {
   }
 })
 
+function notifyClientToNavigate(client, targetUrl) {
+  return new Promise((resolve) => {
+    const channel = new MessageChannel()
+    const timer = setTimeout(() => resolve(false), 400)
+    channel.port1.onmessage = () => {
+      clearTimeout(timer)
+      resolve(true)
+    }
+    try {
+      client.postMessage({ type: 'NOTIFICATION_CLICK', url: targetUrl }, [channel.port2])
+    } catch {
+      clearTimeout(timer)
+      resolve(false)
+    }
+  })
+}
+
 self.addEventListener('notificationclick', function (event) {
   event.notification.close()
-  const url = event.notification.data.url
-  const path = new URL(url, self.location.origin).pathname
+  const rawUrl = (event.notification.data && event.notification.data.url) || '/admin'
+  const targetUrl = new URL(rawUrl, self.location.origin).href
+  const targetPath = new URL(targetUrl).pathname
+
   event.waitUntil(
-    clients.matchAll({ type: 'window' }).then((windowClients) => {
-      // Reuse an open tab on the same page, navigating it to the exact target (e.g. a conversation)
-      const existing = windowClients.find((client) => new URL(client.url).pathname === path)
+    clients.matchAll({ type: 'window', includeUncontrolled: true }).then(async (windowClients) => {
+      // Reuse an open window on the target page (e.g. /admin)
+      const existing = windowClients.find((client) => {
+        try {
+          return new URL(client.url).pathname === targetPath
+        } catch {
+          return false
+        }
+      })
+
       if (existing) {
-        return existing
-          .navigate(url)
-          .then((client) => (client || existing).focus())
-          .catch(() => existing.focus()) // navigate() fails for tabs this worker doesn't control
+        // Focus first so Android Chrome keeps user activation and foregrounds the PWA immediately
+        let focused = existing
+        if ('focus' in existing) {
+          try {
+            focused = (await existing.focus()) || existing
+          } catch {
+            // Continue to navigation / openWindow fallback
+          }
+        }
+
+        // Fast path: ask the running app to route in-place (avoids Android client.navigate() failures and full reloads)
+        if (await notifyClientToNavigate(focused, targetUrl)) {
+          return focused
+        }
+
+        // Fallback: full page navigation (for older bundles or frozen/uncontrolled tabs)
+        if ('navigate' in focused) {
+          try {
+            const navigated = await focused.navigate(targetUrl)
+            if (navigated) return navigated
+          } catch {
+            // navigate() rejects for uncontrolled tabs or unsupported browser states; fall through to openWindow
+          }
+        }
       }
+
       if (clients.openWindow) {
-        return clients.openWindow(url)
+        return clients.openWindow(targetUrl)
       }
     })
   )

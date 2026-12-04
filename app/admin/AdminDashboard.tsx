@@ -1,6 +1,10 @@
 'use client'
 
-import { useState, useMemo, useTransition } from 'react'
+import { useEffect, useState, useMemo, useTransition } from 'react'
+import {
+  SW_NOTIFICATION_NAVIGATE_EVENT,
+  type NotificationNavigateDetail,
+} from '@/app/components/ServiceWorkerRegistrar'
 import { isInSeatingPool } from '@/lib/seating'
 import type { InboxThread } from '@/lib/inbox'
 import type { FlightBoard } from '@/lib/flightData'
@@ -70,6 +74,35 @@ export default function AdminDashboard({
     initialPhone ? { phone: initialPhone } : undefined
   )
   const [isSidebarOpen, setIsSidebarOpen] = useState(false)
+
+  // Handle push notification clicks when /admin is already open in the PWA
+  useEffect(() => {
+    const handleNotificationNavigate = (e: Event) => {
+      const { pathname, search, href } = (e as CustomEvent<NotificationNavigateDetail>).detail
+      if (pathname !== '/admin') return
+      e.preventDefault()
+      window.history.replaceState(null, '', href)
+      const params = new URLSearchParams(search)
+      const tab = params.get('tab')
+      const phone = params.get('phone')
+      setIsSidebarOpen(false)
+      if (tab === 'messages' || phone) {
+        setActiveTab('messages')
+        if (phone) {
+          setMessagesTarget({ phone })
+        }
+      } else if (tab === 'seating') {
+        setActiveTab('seating')
+      } else {
+        setActiveTab('families')
+      }
+    }
+
+    window.addEventListener(SW_NOTIFICATION_NAVIGATE_EVENT, handleNotificationNavigate)
+    return () => {
+      window.removeEventListener(SW_NOTIFICATION_NAVIGATE_EVENT, handleNotificationNavigate)
+    }
+  }, [])
   const [searchQuery, setSearchQuery] = useState('')
   const [rsvpFilter, setRsvpFilter] = useState<RsvpFilter>('all')
   const [travelFilter, setTravelFilter] = useState<TravelFilter>('all')
