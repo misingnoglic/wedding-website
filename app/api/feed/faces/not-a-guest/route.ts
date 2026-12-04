@@ -44,14 +44,26 @@ export async function POST(req: Request) {
     data: { state: 'dismissed', isLocked: true },
   })
 
-  // If this face belongs to an unnamed person group, mark the group as not_a_guest
-  // so other photos of the same non-guest (e.g. staff/bystanders) aren't asked about either.
+  // If this face belongs to an unnamed person group:
+  // - Admins mark the whole group `not_a_guest` immediately.
+  // - Regular guests dismiss this face immediately, and once 3 faces in the group
+  //   have been marked "not a guest" (state='dismissed', isLocked=true), permanently
+  //   mark the whole group `not_a_guest` so nobody else is asked about them.
+  let groupMarkedNotAGuest = false
   if (face.group && face.group.guestId === null && face.group.kind === 'person') {
-    await db.faceGroup.update({
-      where: { id: face.group.id },
-      data: { kind: 'not_a_guest' },
-    })
+    const dismissedCount = session.isAdmin
+      ? 3
+      : await db.face.count({
+          where: { groupId: face.group.id, state: 'dismissed', isLocked: true },
+        })
+    if (dismissedCount >= 3) {
+      await db.faceGroup.update({
+        where: { id: face.group.id },
+        data: { kind: 'not_a_guest' },
+      })
+      groupMarkedNotAGuest = true
+    }
   }
 
-  return NextResponse.json({ ok: true })
+  return NextResponse.json({ ok: true, groupMarkedNotAGuest })
 }
