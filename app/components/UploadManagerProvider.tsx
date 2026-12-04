@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
 } from 'react'
+import { toast } from 'sonner'
 import { hashFileSha256, preparePhotoForUpload, type PreparedPhoto } from '@/lib/clientResize'
 import type { FeedPostItem } from '@/lib/feedData'
 
@@ -322,13 +323,82 @@ export default function UploadManagerProvider({ children }: { children: React.Re
 
   const dismissBatch = useCallback(() => {
     setActiveBatch(null)
+    toast.dismiss('upload-batch')
   }, [])
 
-  // Auto-dismiss clean success toasts after 4 seconds (keep errors/partial failures sticky)
+  // Sync upload batch progress & completion to a single animated Sonner toast
   useEffect(() => {
-    if (!activeBatch || activeBatch.phase !== 'done' || activeBatch.failed > 0) return
-    const timer = setTimeout(() => setActiveBatch(null), 4000)
-    return () => clearTimeout(timer)
+    const toastId = 'upload-batch'
+    if (!activeBatch) {
+      toast.dismiss(toastId)
+      return
+    }
+
+    const batch = activeBatch
+    const unitNoun = (count: number) => {
+      if (batch.videoCount > 0 && batch.photoCount === 0) {
+        return count === 1 ? 'video' : 'videos'
+      }
+      if (batch.photoCount > 0 && batch.videoCount === 0) {
+        return count === 1 ? 'photo' : 'photos'
+      }
+      return count === 1 ? 'item' : 'items'
+    }
+
+    if (batch.phase === 'preparing' || batch.phase === 'uploading' || batch.phase === 'saving') {
+      const title =
+        batch.phase === 'preparing'
+          ? `Preparing ${batch.total} ${unitNoun(batch.total)}…`
+          : batch.phase === 'saving'
+            ? 'Posting to feed…'
+            : `Uploading ${batch.completed} of ${batch.total}…${batch.failed > 0 ? ` (${batch.failed} failed)` : ''}`
+      toast.loading(title, {
+        id: toastId,
+        description: 'Keep this screen open while uploading · Wi-Fi recommended',
+        duration: Infinity,
+      })
+      return
+    }
+
+    if (batch.phase === 'error') {
+      toast.error('Upload interrupted', {
+        id: toastId,
+        description: batch.error ?? 'Please try again.',
+        duration: 10000,
+        onDismiss: () => setActiveBatch(null),
+      })
+      return
+    }
+
+    // phase === 'done'
+    const hasPartialFailure = batch.failed > 0
+    if (hasPartialFailure) {
+      toast.warning(
+        `Posted ${batch.completed} of ${batch.total} ${unitNoun(batch.total)} (${batch.failed} failed)`,
+        {
+          id: toastId,
+          description:
+            batch.error ||
+            'Some items could not be uploaded. Re-select the batch — already-uploaded items will be skipped.',
+          duration: 10000,
+          onDismiss: () => setActiveBatch(null),
+        }
+      )
+      return
+    }
+
+    const title =
+      batch.completed > 0
+        ? `Posted ${batch.completed} ${unitNoun(batch.completed)}${batch.skippedDuplicates > 0 ? ` (${batch.skippedDuplicates} duplicate${batch.skippedDuplicates === 1 ? '' : 's'} skipped)` : ''}`
+        : `Skipped ${batch.skippedDuplicates} already-uploaded ${unitNoun(batch.skippedDuplicates)}`
+
+    toast.success(title, {
+      id: toastId,
+      description: undefined,
+      duration: 4000,
+      onDismiss: () => setActiveBatch(null),
+      onAutoClose: () => setActiveBatch(null),
+    })
   }, [activeBatch])
 
   // Warn before closing/reloading the tab while photos or videos are actively uploading
@@ -744,88 +814,6 @@ export default function UploadManagerProvider({ children }: { children: React.Re
       }}
     >
       {children}
-      {activeBatch && <FloatingUploadBanner batch={activeBatch} onDismiss={dismissBatch} />}
     </UploadManagerContext.Provider>
-  )
-}
-
-function FloatingUploadBanner({
-  batch,
-  onDismiss,
-}: {
-  batch: UploadBatchStatus
-  onDismiss: () => void
-}) {
-  const isBusy =
-    batch.phase === 'preparing' || batch.phase === 'uploading' || batch.phase === 'saving'
-  const pct =
-    batch.total > 0 ? Math.min(100, Math.round((batch.completed / batch.total) * 100)) : 0
-  const hasPartialFailure = batch.phase === 'done' && batch.failed > 0
-  const unitNoun = (count: number) => {
-    if (batch.videoCount > 0 && batch.photoCount === 0) {
-      return count === 1 ? 'video' : 'videos'
-    }
-    if (batch.photoCount > 0 && batch.videoCount === 0) {
-      return count === 1 ? 'photo' : 'photos'
-    }
-    return count === 1 ? 'item' : 'items'
-  }
-
-  return (
-    <div
-      className={`fixed bottom-4 left-4 right-4 sm:left-auto sm:right-6 sm:w-96 bg-white/95 backdrop-blur-md border shadow-xl rounded-2xl p-4 z-[90] ${
-        hasPartialFailure ? 'border-amber-300' : 'border-zinc-200'
-      }`}
-    >
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <p className="font-sans text-sm font-medium text-black">
-            {batch.phase === 'preparing' && `Preparing ${batch.total} ${unitNoun(batch.total)}...`}
-            {batch.phase === 'uploading' &&
-              `Uploading ${batch.completed} of ${batch.total}...${batch.failed > 0 ? ` (${batch.failed} failed)` : ''}`}
-            {batch.phase === 'saving' && 'Posting to feed...'}
-            {batch.phase === 'done' &&
-              (batch.completed > 0
-                ? hasPartialFailure
-                  ? `Posted ${batch.completed} of ${batch.total} ${unitNoun(batch.total)} (${batch.failed} failed)`
-                  : `Posted ${batch.completed} ${unitNoun(batch.completed)}${batch.skippedDuplicates > 0 ? ` (${batch.skippedDuplicates} duplicate${batch.skippedDuplicates === 1 ? '' : 's'} skipped)` : ''}`
-                : `Skipped ${batch.skippedDuplicates} already-uploaded ${unitNoun(batch.skippedDuplicates)}`)}
-            {batch.phase === 'error' && 'Upload interrupted'}
-          </p>
-          {isBusy && (
-            <p className="font-karla text-xs text-zinc-500 mt-0.5">
-              Keep this screen open while uploading · Wi-Fi recommended
-            </p>
-          )}
-          {hasPartialFailure && (
-            <p className="font-karla text-xs text-amber-700 mt-0.5">
-              {batch.error || 'Some items could not be uploaded. Try re-selecting the batch — already-uploaded items will be skipped.'}
-            </p>
-          )}
-          {batch.phase === 'error' && batch.error && (
-            <p className="font-karla text-xs text-red-600 mt-0.5">{batch.error}</p>
-          )}
-        </div>
-        {!isBusy && (
-          <button
-            type="button"
-            onClick={onDismiss}
-            className="text-zinc-400 hover:text-black text-xs font-karla cursor-pointer"
-            aria-label="Dismiss"
-          >
-            ✕
-          </button>
-        )}
-      </div>
-
-      {isBusy && (
-        <div className="mt-3 h-1.5 w-full bg-zinc-100 rounded-full overflow-hidden">
-          <div
-            className="h-full bg-sage transition-all duration-300"
-            style={{ width: `${batch.phase === 'preparing' ? 12 : batch.phase === 'saving' ? 95 : Math.max(15, pct)}%` }}
-          />
-        </div>
-      )}
-    </div>
   )
 }

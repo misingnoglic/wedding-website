@@ -10,6 +10,7 @@ import VisitTracker from "./components/VisitTracker";
 import AnalyticsTracker from "./components/AnalyticsTracker";
 import ConsoleEasterEgg from "./components/ConsoleEasterEgg";
 import ServiceWorkerRegistrar from "./components/ServiceWorkerRegistrar";
+import { Toaster } from "sonner";
 import { GoogleAnalytics } from '@next/third-parties/google';
 import { Analytics } from '@vercel/analytics/next';
 import { SpeedInsights } from '@vercel/speed-insights/next';
@@ -96,6 +97,13 @@ export default function RootLayout({
             {children}
           </main>
         </UploadManagerProvider>
+        <Toaster
+          position="bottom-center"
+          closeButton
+          toastOptions={{
+            className: "font-karla",
+          }}
+        />
         {/* <InstallPrompt /> */}
         <GoogleAnalytics gaId="G-84D8ZG5MB3" />
         <Analytics />
