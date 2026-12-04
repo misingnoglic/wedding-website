@@ -1,6 +1,8 @@
 'use client'
 
 import { useCallback, useEffect, useState } from 'react'
+import { RefreshCw, Trash2, Upload } from 'lucide-react'
+import { toast } from 'sonner'
 import FaceCropThumbBox from '@/app/components/FaceCropThumb'
 
 interface AdminFaceThumb {
@@ -137,13 +139,14 @@ export default function AdminPhotosClient() {
       })
       if (!res.ok) {
         const err = (await res.json().catch(() => null)) as { error?: string } | null
-        alert(err?.error || 'Could not tag face')
+        toast.error(err?.error || 'Could not tag face')
       } else {
         setSeedSearchByFace((prev) => {
           const next = { ...prev }
           delete next[faceId]
           return next
         })
+        toast.success('Face tagged')
       }
       await refresh()
     } finally {
@@ -175,7 +178,7 @@ export default function AdminPhotosClient() {
       })
       if (!res.ok) {
         const err = (await res.json().catch(() => null)) as { error?: string } | null
-        alert(err?.error || 'Action failed')
+        toast.error(err?.error || 'Action failed')
       }
       await refresh()
     } finally {
@@ -293,9 +296,13 @@ export default function AdminPhotosClient() {
           <button
             type="button"
             onClick={refresh}
-            className="text-xs font-karla text-zinc-500 hover:text-black cursor-pointer"
+            className="inline-flex items-center gap-1.5 text-xs font-karla text-zinc-500 hover:text-black cursor-pointer"
           >
-            {busyMsg || (hasActiveJobs ? '↻ Updating…' : '↻ Refresh')}
+            <RefreshCw
+              className={`w-3.5 h-3.5 ${hasActiveJobs || busyMsg ? 'animate-spin' : ''}`}
+              strokeWidth={1.75}
+            />
+            <span>{busyMsg || (hasActiveJobs ? 'Updating…' : 'Refresh')}</span>
           </button>
         </div>
       </div>
@@ -406,7 +413,7 @@ export default function AdminPhotosClient() {
                 Upload existing photos of guests (3–5 clear photos per person) and tag or confirm faces below. Seed photos never appear in the feed or Photos of me.
               </p>
             </div>
-            <label className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-black text-white text-sm font-karla cursor-pointer hover:bg-zinc-800">
+            <label className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-black text-white text-sm font-karla cursor-pointer hover:bg-zinc-800 transition-colors">
               <input
                 type="file"
                 accept="image/*"
@@ -415,7 +422,8 @@ export default function AdminPhotosClient() {
                 onChange={handleSeedUpload}
                 className="hidden"
               />
-              {seedUploading ? 'Uploading...' : '+ Upload seed photos'}
+              <Upload className="w-4 h-4" strokeWidth={1.75} />
+              <span>{seedUploading ? 'Uploading...' : 'Upload seed photos'}</span>
             </label>
             {seedStatus && <p className="font-karla text-sm text-sage">{seedStatus}</p>}
           </div>
@@ -468,9 +476,10 @@ export default function AdminPhotosClient() {
                         onClick={() =>
                           runAction({ action: 'delete_seed', mediaId: seed.id }, 'Deleting seed photo...')
                         }
-                        className="text-xs font-karla text-zinc-400 hover:text-red-600 shrink-0 cursor-pointer"
+                        className="inline-flex items-center gap-1 text-xs font-karla text-zinc-400 hover:text-red-600 shrink-0 cursor-pointer"
                       >
-                        Delete
+                        <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+                        <span>Delete</span>
                       </button>
                     </div>
 

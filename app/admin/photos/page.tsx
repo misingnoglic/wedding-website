@@ -1,4 +1,5 @@
 import Link from 'next/link'
+import { ArrowLeft, ExternalLink } from 'lucide-react'
 import { getAuthenticatedAdmin } from '@/lib/auth'
 import AdminPhotosClient from './AdminPhotosClient'
 
@@ -17,15 +18,17 @@ export default async function AdminPhotosPage() {
         <div className="flex items-center gap-3">
           <Link
             href="/feed"
-            className="px-4 py-2 rounded-lg border border-zinc-200 bg-white text-sm font-karla text-zinc-700 hover:border-sage"
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg border border-zinc-200 bg-white text-sm font-karla text-zinc-700 hover:border-sage transition-colors"
           >
-            Open Photo Feed ↗
+            <span>Open Photo Feed</span>
+            <ExternalLink className="w-3.5 h-3.5" strokeWidth={1.75} />
           </Link>
           <Link
             href="/admin"
-            className="px-4 py-2 rounded-lg bg-black text-white text-sm font-karla hover:bg-zinc-800"
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-black text-white text-sm font-karla hover:bg-zinc-800 transition-colors"
           >
-            ← Admin Home
+            <ArrowLeft className="w-3.5 h-3.5" strokeWidth={1.75} />
+            <span>Admin Home</span>
           </Link>
         </div>
       </div>

@@ -4,6 +4,8 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { usePathname } from "next/navigation";
+import { Menu, X } from "lucide-react";
+import { AnimatePresence, motion } from "motion/react";
 import { useInstallState } from "@/lib/installPromptStore";
 
 const links = [
@@ -111,56 +113,52 @@ export default function Header() {
                 <div className="md:hidden fixed top-4 right-4 z-[110]">
                     <button
                         onClick={() => setIsOpen(!isOpen)}
-                        className="bg-white/90 backdrop-blur-md shadow-md p-3 rounded-full border border-zinc-200 text-zinc-600 hover:text-black focus:outline-none flex items-center justify-center transition-transform hover:scale-105"
+                        className="bg-white/90 backdrop-blur-md shadow-md p-3 rounded-full border border-zinc-200 text-zinc-600 hover:text-black focus:outline-none flex items-center justify-center transition-transform hover:scale-105 cursor-pointer"
                         aria-label="Toggle Menu"
                     >
-                        <svg
-                            className="w-6 h-6"
-                            fill="none"
-                            stroke="currentColor"
-                            viewBox="0 0 24 24"
-                            xmlns="http://www.w3.org/2000/svg"
-                        >
-                            {isOpen ? (
-                                <path
-                                    strokeLinecap="round"
-                                    strokeLinejoin="round"
-                                    strokeWidth={2}
-                                    d="M6 18L18 6M6 6l12 12"
-                                />
-                            ) : (
-                                <path
-                                    strokeLinecap="round"
-                                    strokeLinejoin="round"
-                                    strokeWidth={2}
-                                    d="M4 6h16M4 12h16M4 18h16"
-                                />
-                            )}
-                        </svg>
+                        {isOpen ? (
+                            <X className="w-6 h-6" strokeWidth={1.75} />
+                        ) : (
+                            <Menu className="w-6 h-6" strokeWidth={1.75} />
+                        )}
                     </button>
                 </div>
             </div>
 
             {/* Mobile Navigation Menu */}
-            {isOpen && (
-                <div className="md:hidden fixed top-0 left-0 w-full h-screen bg-white/95 backdrop-blur-lg z-[100] flex flex-col items-center justify-center overflow-y-auto py-16">
-                    <nav className="flex flex-col space-y-6 text-center">
-                        {navLinks.map((link) => (
-                            <Link
-                                key={link.href}
-                                href={link.href}
-                                onClick={() => setIsOpen(false)}
-                                className={`text-2xl tracking-widest uppercase block ${pathname === link.href
-                                    ? "text-sage font-medium"
-                                    : "text-zinc-600 hover:text-black"
-                                    }`}
-                            >
-                                {link.label}
-                            </Link>
-                        ))}
-                    </nav>
-                </div>
-            )}
+            <AnimatePresence>
+                {isOpen && (
+                    <motion.div
+                        initial={{ opacity: 0 }}
+                        animate={{ opacity: 1 }}
+                        exit={{ opacity: 0 }}
+                        transition={{ duration: 0.18, ease: "easeOut" }}
+                        className="md:hidden fixed top-0 left-0 w-full h-screen bg-white/95 backdrop-blur-lg z-[100] flex flex-col items-center justify-center overflow-y-auto py-16"
+                    >
+                        <motion.nav
+                            initial={{ opacity: 0, y: 10 }}
+                            animate={{ opacity: 1, y: 0 }}
+                            exit={{ opacity: 0, y: 6 }}
+                            transition={{ duration: 0.2, ease: "easeOut" }}
+                            className="flex flex-col space-y-6 text-center"
+                        >
+                            {navLinks.map((link) => (
+                                <Link
+                                    key={link.href}
+                                    href={link.href}
+                                    onClick={() => setIsOpen(false)}
+                                    className={`text-2xl tracking-widest uppercase block ${pathname === link.href
+                                        ? "text-sage font-medium"
+                                        : "text-zinc-600 hover:text-black"
+                                        }`}
+                                >
+                                    {link.label}
+                                </Link>
+                            ))}
+                        </motion.nav>
+                    </motion.div>
+                )}
+            </AnimatePresence>
         </header>
     );
 }
