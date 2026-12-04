@@ -116,15 +116,17 @@ export default function PhotoTagOverlay({
           )}
         </div>
       ) : (
-        <div className="relative inline-block mx-auto max-w-full">
-          {media.displayUrl && (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img
-              src={media.displayUrl}
-              alt="Wedding photo"
-              className="max-h-[68vh] w-auto max-w-full rounded-lg object-contain mx-auto"
-            />
-          )}
+        <div className="flex justify-center w-full">
+          <div className="relative inline-block max-w-full">
+            {media.displayUrl && (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={media.displayUrl}
+                alt="Wedding photo"
+                draggable={false}
+                className="max-h-[68vh] w-auto max-w-full rounded-lg object-contain mx-auto"
+              />
+            )}
           {taggingMode &&
             media.faces.map((face) => {
               const tag = tagByFaceId.get(face.id)
@@ -161,6 +163,7 @@ export default function PhotoTagOverlay({
                 </button>
               )
             })}
+          </div>
         </div>
       )}
 

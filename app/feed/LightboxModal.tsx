@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import useEmblaCarousel from 'embla-carousel-react'
 import type {
   FeedMediaItem,
@@ -39,6 +39,7 @@ export default function LightboxModal({
   onTagRemoved: (mediaId: string, guestId: string, faceId: string | null) => void
 }) {
   const [currentIndex, setCurrentIndex] = useState(initialIndex)
+  const backdropPressRef = useRef(false)
   const [emblaRef, emblaApi] = useEmblaCarousel({
     startIndex: initialIndex,
     loop: post.media.length > 1,
@@ -89,7 +90,15 @@ export default function LightboxModal({
   return (
     <div
       className="fixed inset-0 z-[120] bg-black/90 flex flex-col items-center justify-center p-4"
-      onClick={onClose}
+      onPointerDown={(e) => {
+        backdropPressRef.current = e.target === e.currentTarget
+      }}
+      onClick={(e) => {
+        if (backdropPressRef.current && e.target === e.currentTarget) {
+          onClose()
+        }
+        backdropPressRef.current = false
+      }}
     >
       <div
         className="relative max-w-5xl w-full flex flex-col items-center gap-4"
