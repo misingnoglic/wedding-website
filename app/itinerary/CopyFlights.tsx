@@ -1,6 +1,7 @@
 'use client'
 
 import { useState, useTransition } from 'react'
+import { toast } from 'sonner'
 import { copyGuestFlights } from '@/app/actions/flights'
 
 /** "Ben, same flights as Amy?" on the itinerary's missing-flights card, with a button per guest to copy from */
@@ -12,7 +13,12 @@ export default function CopyFlights({ guestId, question, sources }: { guestId: s
         setError(undefined)
         startTransition(async () => {
             const result = await copyGuestFlights(sourceId, guestId)
-            if (result.error) setError(result.error)
+            if (result.error) {
+                setError(result.error)
+                toast.error(result.error)
+            } else {
+                toast.success('Flight details copied')
+            }
         })
     }
 

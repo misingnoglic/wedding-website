@@ -1,3 +1,5 @@
+import FaqAccordion from "./FaqAccordion";
+
 export default function FAQ() {
     const faqs = [
         {
@@ -56,7 +58,7 @@ export default function FAQ() {
             question: "Are there any alternative hotels you recommend?",
             answer: (
                 <>
-                    For your convenience, we suggest you book a hotel on the "San Lucas" side of Cabo, and not the "San Jose del Cabo" side. For a more affordable option within walking distance of the wedding venue, we recommend checking out <a href="https://reservas.brisas.com.mx/44/rooms" target="_blank" rel="noopener noreferrer" className="text-sage hover:underline">The Sunrock Hotel and Suites</a>. The <a href="https://www.ihg.com/holidayinnexpress/hotels/us/en/cabo-san-lucas/sjdsl/hoteldetail" target="_blank" rel="noopener noreferrer" className="text-sage hover:underline">Holiday Inn Express Cabo San Lucas</a> is also very close. If you are looking for an all-inclusive experience, <a href="https://www.pueblobonito.com/resorts/rose" target="_blank" rel="noopener noreferrer" className="text-sage hover:underline">Pueblo Bonito Rosé Resort & Spa</a> is a great option about 20 minutes away. Please contact us for more suggestions.
+                    For your convenience, we suggest you book a hotel on the &ldquo;San Lucas&rdquo; side of Cabo, and not the &ldquo;San Jose del Cabo&rdquo; side. For a more affordable option within walking distance of the wedding venue, we recommend checking out <a href="https://reservas.brisas.com.mx/44/rooms" target="_blank" rel="noopener noreferrer" className="text-sage hover:underline">The Sunrock Hotel and Suites</a>. The <a href="https://www.ihg.com/holidayinnexpress/hotels/us/en/cabo-san-lucas/sjdsl/hoteldetail" target="_blank" rel="noopener noreferrer" className="text-sage hover:underline">Holiday Inn Express Cabo San Lucas</a> is also very close. If you are looking for an all-inclusive experience, <a href="https://www.pueblobonito.com/resorts/rose" target="_blank" rel="noopener noreferrer" className="text-sage hover:underline">Pueblo Bonito Rosé Resort & Spa</a> is a great option about 20 minutes away. Please contact us for more suggestions.
                 </>
             ),
         },
@@ -64,7 +66,7 @@ export default function FAQ() {
             question: "How do we get from the airport to the hotel?",
             answer: (
                 <>
-                    We suggest booking through the "Private Transport" option listed on our <a href="/travel" className="text-sage hover:underline">Travel & Accommodations page</a>. You can also take an official taxi, Uber, or InDrive from Los Cabos International Airport (SJD). For taxis, go through immigration, skip the information booths, and find the yellow "authorized taxi" booth outside. For Uber/InDrive, you must go upstairs to the departures level to be picked up.
+                    We suggest booking through the &ldquo;Private Transport&rdquo; option listed on our <a href="/travel" className="text-sage hover:underline">Travel & Accommodations page</a>. You can also take an official taxi, Uber, or InDrive from Los Cabos International Airport (SJD). For taxis, go through immigration, skip the information booths, and find the yellow &ldquo;authorized taxi&rdquo; booth outside. For Uber/InDrive, you must go upstairs to the departures level to be picked up.
                 </>
             ),
         },
@@ -80,20 +82,9 @@ export default function FAQ() {
 
     return (
         <div className="w-full max-w-3xl px-4 py-8 md:py-12 animate-fade-in text-left">
-            <h1 className="text-5xl md:text-7xl font-script mb-16 text-center">Frequently Asked Questions</h1>
+            <h1 className="text-5xl md:text-7xl font-script mb-10 text-center">Frequently Asked Questions</h1>
 
-            <div className="space-y-8">
-                {faqs.map((faq, index) => (
-                    <div key={index} className="border-b border-zinc-200 pb-6">
-                        <h3 className="text-xl font-sans font-medium mb-3 text-black">
-                            {faq.question}
-                        </h3>
-                        <p className="text-zinc-600 font-karla leading-relaxed">
-                            {faq.answer}
-                        </p>
-                    </div>
-                ))}
-            </div>
+            <FaqAccordion faqs={faqs} />
 
             <div className="mt-16 text-center">
                 <p className="text-zinc-500 font-karla">

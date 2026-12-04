@@ -1,6 +1,7 @@
 'use client'
 
 import { useTransition, useRef, useState, useSyncExternalStore } from 'react'
+import { toast } from 'sonner'
 import { updateRsvp, logoutFamily } from '@/app/actions/rsvp'
 import { recordSqlInjectionEasterEgg } from '@/app/actions/easterEgg'
 import PushNotificationManager from '@/app/admin/components/PushNotificationManager'
@@ -223,6 +224,11 @@ export default function RsvpForm({ family, flights: savedFlights }: { family: Fa
     startTransition(async () => {
       const result = await updateRsvp(null, formData)
       setState(result)
+      if (result?.error) {
+        toast.error(result.error)
+      } else if (result?.success) {
+        toast.success('RSVP saved!')
+      }
     })
   }
 
