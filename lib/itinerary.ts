@@ -158,6 +158,26 @@ export function saidYes(rsvpEvent: string | null, guest: ViewerGuest, isRehearsa
   }
 }
 
+/** Resolves each itinerary group's manual + RSVP-auto-included member IDs */
+export function resolveItineraryGroups<
+  G extends { id: string; name: string; rsvpEvent: string | null; members: { guestId: string }[] },
+>(groups: G[], guests: (ViewerGuest & { isRehearsalDinnerInvited: boolean })[]) {
+  return groups.map((g) => {
+    const memberIds = g.members.map((m) => m.guestId)
+    const autoMemberIds = g.rsvpEvent
+      ? guests.filter((x) => saidYes(g.rsvpEvent, x, x.isRehearsalDinnerInvited)).map((x) => x.id)
+      : []
+    return {
+      id: g.id,
+      name: g.name,
+      rsvpEvent: g.rsvpEvent,
+      memberIds,
+      autoMemberIds,
+      allMemberIds: [...new Set([...memberIds, ...autoMemberIds])],
+    }
+  })
+}
+
 /** Guests in the viewer's family who see this entry (ignoring its parent) */
 export function guestsForEntry(entry: EntryData, viewer: Viewer, groupMembers: GroupMembers) {
   const selected = entry.audience === 'SELECTED' ? selectedGuestIds(entry, groupMembers) : null

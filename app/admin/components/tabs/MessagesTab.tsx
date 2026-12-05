@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import type { BroadcastSummary } from '@/lib/broadcasts'
+import type { AudienceItineraryGroup } from '@/lib/smsAudience'
 import type { TwilioStats } from '@/lib/sms'
 import type { ReactionVerb } from '@/lib/smsReactions'
 import type { InboxThread, ThreadMessage } from '@/lib/inbox'
@@ -39,6 +40,7 @@ export type MessagesTarget = { phone: string } | { compose: ComposeRequest }
 interface MessagesTabProps {
   initialThreads: InboxThread[]
   allGuests: FlatGuest[]
+  itineraryGroups: AudienceItineraryGroup[]
   currentAdminId: string
   currentAdminName: string
   onOpenMenu: () => void
@@ -58,6 +60,7 @@ const REFRESH_INTERVAL_MS = 10_000
 export default function MessagesTab({
   initialThreads,
   allGuests,
+  itineraryGroups,
   currentAdminId,
   currentAdminName,
   onOpenMenu,
@@ -390,6 +393,7 @@ export default function MessagesTab({
           key={pane.id}
           allGuests={allGuests}
           adminGuests={adminGuests}
+          itineraryGroups={itineraryGroups}
           twilioBalance={twilioStats === undefined ? undefined : (twilioStats?.balance ?? null)}
           initialGuestIds={pane.request?.guestIds}
           initialLabel={pane.request?.label}

@@ -8,6 +8,7 @@ import {
 import { isInSeatingPool } from '@/lib/seating'
 import type { InboxThread } from '@/lib/inbox'
 import type { FlightBoard } from '@/lib/flightData'
+import type { AudienceItineraryGroup } from '@/lib/smsAudience'
 import {
   FamilyWithGuests,
   FlatGuest,
@@ -49,8 +50,10 @@ interface AdminDashboardProps {
   initialThreads: InboxThread[]
   seating: SeatingData
   flights: FlightBoard
+  itineraryGroups: AudienceItineraryGroup[]
   initialTab?: TabType
   initialPhone?: string
+  initialGroupId?: string
   currentAdmin: {
     id: string
     name: string
@@ -64,15 +67,28 @@ export default function AdminDashboard({
   initialThreads,
   seating,
   flights,
+  itineraryGroups,
   initialTab,
   initialPhone,
+  initialGroupId,
   currentAdmin,
 }: AdminDashboardProps) {
   const [activeTab, setActiveTab] = useState<TabType>(initialTab || 'families')
   // Where the Messages tab should open (a conversation or a prefilled composer)
-  const [messagesTarget, setMessagesTarget] = useState<MessagesTarget | undefined>(
-    initialPhone ? { phone: initialPhone } : undefined
-  )
+  const [messagesTarget, setMessagesTarget] = useState<MessagesTarget | undefined>(() => {
+    if (initialPhone) return { phone: initialPhone }
+    if (initialGroupId) {
+      const group = itineraryGroups.find((g) => g.id === initialGroupId)
+      if (group) {
+        const declinedIds = new Set(
+          initialFamilies.flatMap((f) => f.guests).filter((g) => g.isAttendingWedding === false).map((g) => g.id)
+        )
+        const guestIds = group.memberIds.filter((id) => !declinedIds.has(id))
+        return { compose: { guestIds, label: `Itinerary: ${group.name}` } }
+      }
+    }
+    return undefined
+  })
   const [isSidebarOpen, setIsSidebarOpen] = useState(false)
 
   // Handle push notification clicks when /admin is already open in the PWA
@@ -496,6 +512,7 @@ export default function AdminDashboard({
         <MessagesTab
           initialThreads={initialThreads}
           allGuests={allGuests}
+          itineraryGroups={itineraryGroups}
           currentAdminId={currentAdmin.id}
           currentAdminName={currentAdmin.name}
           onOpenMenu={() => setIsSidebarOpen(true)}

@@ -4,11 +4,19 @@ import { useEffect, useMemo, useState } from 'react'
 import { getBroadcastReachAction } from '@/app/actions/sms'
 import type { BroadcastReach } from '@/lib/broadcasts'
 import { getPhoneKey } from '@/lib/phone'
-import { AudienceFilters, DEFAULT_FILTERS, describeFilters, matchesFilters, RsvpChoice } from '@/lib/smsAudience'
+import {
+  AudienceFilters,
+  AudienceItineraryGroup,
+  DEFAULT_FILTERS,
+  describeFilters,
+  matchesFilters,
+  RsvpChoice,
+} from '@/lib/smsAudience'
 import { FlatGuest } from '../../types'
 
 interface AudienceBuilderProps {
   guests: FlatGuest[]
+  itineraryGroups: AudienceItineraryGroup[]
   onAdd: (guests: FlatGuest[], label: string) => void
 }
 
@@ -64,12 +72,19 @@ function Select<T extends string>({
   )
 }
 
-export default function AudienceBuilder({ guests, onAdd }: AudienceBuilderProps) {
+export default function AudienceBuilder({ guests, itineraryGroups, onAdd }: AudienceBuilderProps) {
   const [filters, setFilters] = useState<AudienceFilters>(DEFAULT_FILTERS)
   const [broadcasts, setBroadcasts] = useState<BroadcastReach[]>([])
   const [skipBroadcastIds, setSkipBroadcastIds] = useState<string[]>([])
   const set = <K extends keyof AudienceFilters>(key: K, value: AudienceFilters[K]) =>
     setFilters((prev) => ({ ...prev, [key]: value }))
+  const toggleItineraryGroup = (id: string) =>
+    setFilters((prev) => ({
+      ...prev,
+      itineraryGroupIds: prev.itineraryGroupIds.includes(id)
+        ? prev.itineraryGroupIds.filter((x) => x !== id)
+        : [...prev.itineraryGroupIds, id],
+    }))
 
   useEffect(() => {
     let cancelled = false
@@ -92,16 +107,18 @@ export default function AudienceBuilder({ guests, onAdd }: AudienceBuilderProps)
   const matching = useMemo(() => {
     const reached = new Set(skipBroadcasts.flatMap((b) => b.reachedPhoneKeys))
     return guests.filter(
-      (g) => matchesFilters(g, filters) && !(g.phoneNumber?.trim() && reached.has(getPhoneKey(g.phoneNumber)))
+      (g) =>
+        matchesFilters(g, filters, itineraryGroups) &&
+        !(g.phoneNumber?.trim() && reached.has(getPhoneKey(g.phoneNumber)))
     )
-  }, [guests, filters, skipBroadcasts])
+  }, [guests, filters, itineraryGroups, skipBroadcasts])
   const skipLabel =
     skipBroadcasts.length === 1
       ? ` · Skipping ${broadcastLabel(skipBroadcasts[0])}`
       : skipBroadcasts.length > 1
         ? ` · Skipping ${skipBroadcasts.length} earlier texts`
         : ''
-  const label = describeFilters(filters) + skipLabel
+  const label = describeFilters(filters, itineraryGroups) + skipLabel
 
   return (
     <div className="rounded-2xl border border-zinc-200 p-4 space-y-3">
@@ -123,6 +140,37 @@ export default function AudienceBuilder({ guests, onAdd }: AudienceBuilderProps)
           )
         })}
       </div>
+
+      {itineraryGroups.length > 0 && (
+        <div className="space-y-1.5">
+          <div className="text-xs font-karla text-zinc-500">Itinerary groups</div>
+          <div className="flex gap-1.5 flex-wrap">
+            {itineraryGroups.map((group) => {
+              const active = filters.itineraryGroupIds.includes(group.id)
+              const memberSet = new Set(group.memberIds)
+              const count = guests.filter(
+                (g) => memberSet.has(g.id) && (filters.includeDeclined || g.isAttendingWedding !== false)
+              ).length
+              return (
+                <button
+                  key={group.id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => toggleItineraryGroup(group.id)}
+                  className={`rounded-full px-3 py-1.5 text-xs font-karla transition-colors cursor-pointer ${
+                    active ? 'bg-black text-white' : 'bg-zinc-100 text-zinc-700 hover:bg-zinc-200'
+                  }`}
+                >
+                  {group.name}
+                  <span className={`ml-1.5 ${active ? 'text-zinc-300' : 'text-zinc-400'}`}>
+                    {count}
+                  </span>
+                </button>
+              )
+            })}
+          </div>
+        </div>
+      )}
 
       <details className="group">
         <summary className="cursor-pointer text-xs font-karla text-zinc-500 hover:text-black select-none">

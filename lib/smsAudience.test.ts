@@ -114,8 +114,46 @@ test('findUnknownPlaceholders flags typos', () => {
   assert.deepEqual(findUnknownPlaceholders('No placeholders'), [])
 })
 
+test('itinerary group filters match union of selected groups and combine with other filters', () => {
+  const groups = [
+    { id: 'grp1', name: 'Bridal Party', memberIds: ['g1', 'g2'] },
+    { id: 'grp2', name: 'Shuttle A', memberIds: ['g3'] },
+  ]
+  const g1 = guest({ id: 'g1', hotelName: 'The Cape' })
+  const g2 = guest({ id: 'g2', isAttendingWedding: false })
+  const g3 = guest({ id: 'g3', hotelName: 'Grand Velas' })
+  const g4 = guest({ id: 'g4' })
+
+  assert.deepEqual(
+    [g1, g2, g3, g4].map((g) => matchesFilters(g, filters({ itineraryGroupIds: ['grp1'] }), groups)),
+    [true, false, false, false]
+  )
+  assert.deepEqual(
+    [g1, g2, g3, g4].map((g) => matchesFilters(g, filters({ itineraryGroupIds: ['grp1'], includeDeclined: true }), groups)),
+    [true, true, false, false]
+  )
+  assert.deepEqual(
+    [g1, g2, g3, g4].map((g) => matchesFilters(g, filters({ itineraryGroupIds: ['grp1', 'grp2'] }), groups)),
+    [true, false, true, false]
+  )
+  assert.deepEqual(
+    [g1, g2, g3, g4].map((g) => matchesFilters(g, filters({ itineraryGroupIds: ['grp1', 'grp2'], hotel: 'cape' }), groups)),
+    [true, false, false, false]
+  )
+  assert.ok(!matchesFilters(g1, filters({ itineraryGroupIds: ['missing'] }), groups))
+})
+
 test('describeFilters', () => {
+  const groups = [
+    { id: 'grp1', name: 'Bridal Party', memberIds: ['g1'] },
+    { id: 'grp2', name: 'Shuttle A', memberIds: ['g2'] },
+  ]
   assert.equal(describeFilters(DEFAULT_FILTERS), 'Everyone')
   assert.equal(describeFilters(filters({ anyEventYes: true, hotel: 'cape' })), 'Yes to any event · At The Cape')
   assert.equal(describeFilters(filters({ includeDeclined: true })), 'Everyone · including declined')
+  assert.equal(describeFilters(filters({ itineraryGroupIds: ['grp1'] }), groups), 'Itinerary: Bridal Party')
+  assert.equal(
+    describeFilters(filters({ itineraryGroupIds: ['grp1', 'grp2'], hotel: 'cape' }), groups),
+    'Itinerary: Bridal Party, Shuttle A · At The Cape'
+  )
 })

@@ -3,6 +3,7 @@ import { getAuthenticatedAdmin } from '@/lib/auth'
 import { db } from '@/lib/db'
 import { loadFlightBoard } from '@/lib/flightData'
 import { getInboxThreads } from '@/lib/inbox'
+import { resolveItineraryGroups } from '@/lib/itinerary'
 import { getPhoneKey } from '@/lib/phone'
 import { getPhoneProblems } from '@/lib/sms'
 import { endpointFromColumns } from '@/lib/seating'
@@ -22,8 +23,8 @@ export const revalidate = 0
 // Refreshing a flight from the Travel tab waits on FlightAware's rate limit
 export const maxDuration = 60
 
-export default async function AdminPage({ searchParams }: { searchParams: Promise<{ tab?: string; phone?: string }> }) {
-  const { tab, phone } = await searchParams
+export default async function AdminPage({ searchParams }: { searchParams: Promise<{ tab?: string; phone?: string; group?: string }> }) {
+  const { tab, phone, group } = await searchParams
   // Secret access: If not logged in as admin, triggers Next.js notFound() (404)
   const adminFamily = await getAuthenticatedAdmin()
 
@@ -61,7 +62,7 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
   const inboxThreads = await getInboxThreads()
   const flights = await loadFlightBoard()
 
-  const [seatingGroups, linkRows, relationships] = await Promise.all([
+  const [seatingGroups, linkRows, relationships, itineraryGroupRows] = await Promise.all([
     db.seatingGroup.findMany({
       include: { members: { select: { guestId: true } } },
       orderBy: { name: 'asc' },
@@ -70,7 +71,19 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
     db.guestRelationship.findMany({
       select: { guestAId: true, guestBId: true, affinity: true, constraint: true, note: true },
     }),
+    db.itineraryGroup.findMany({
+      include: { members: { select: { guestId: true } } },
+      orderBy: { name: 'asc' },
+    }),
   ])
+  const allGuestRows = familyRows.flatMap((f) =>
+    f.guests.map((g) => ({ ...g, isRehearsalDinnerInvited: f.isRehearsalDinnerInvited }))
+  )
+  const itineraryGroups = resolveItineraryGroups(itineraryGroupRows, allGuestRows).map(({ id, name, allMemberIds }) => ({
+    id,
+    name,
+    memberIds: allMemberIds,
+  }))
   const seating = {
     groups: seatingGroups.map(({ members, ...g }) => ({ ...g, memberIds: members.map((m) => m.guestId) })),
     links: linkRows.flatMap((l) => {
@@ -90,8 +103,10 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
         initialThreads={inboxThreads}
         seating={seating}
         flights={flights}
+        itineraryGroups={itineraryGroups}
         initialTab={tab === 'messages' || tab === 'seating' ? tab : undefined}
         initialPhone={phone}
+        initialGroupId={group}
       />
     </div>
   )

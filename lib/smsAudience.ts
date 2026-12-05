@@ -18,6 +18,12 @@ export interface AudienceGuest {
   hotelName: string | null
 }
 
+export interface AudienceItineraryGroup {
+  id: string
+  name: string
+  memberIds: string[]
+}
+
 export type RsvpChoice = 'any' | 'yes' | 'no' | 'pending'
 export type HotelChoice = 'any' | 'cape' | 'notCape' | 'unknown'
 
@@ -30,6 +36,7 @@ export interface AudienceFilters {
   login: 'any' | 'never' | 'loggedIn'
   rehearsalInvited: 'any' | 'yes' | 'no'
   hotel: HotelChoice
+  itineraryGroupIds: string[] // Match guests in any of these itinerary groups
   includeDeclined: boolean // Off by default so bulk texts skip guests who declined the wedding
 }
 
@@ -42,6 +49,7 @@ export const DEFAULT_FILTERS: AudienceFilters = {
   login: 'any',
   rehearsalInvited: 'any',
   hotel: 'any',
+  itineraryGroupIds: [],
   includeDeclined: false,
 }
 
@@ -62,8 +70,16 @@ function eventAnswers(guest: AudienceGuest) {
   return answers
 }
 
-export function matchesFilters(guest: AudienceGuest, filters: AudienceFilters): boolean {
+export function matchesFilters(
+  guest: AudienceGuest,
+  filters: AudienceFilters,
+  itineraryGroups: AudienceItineraryGroup[] = []
+): boolean {
   if (!filters.includeDeclined && guest.isAttendingWedding === false) return false
+  if (filters.itineraryGroupIds.length > 0) {
+    const selectedGroups = itineraryGroups.filter((g) => filters.itineraryGroupIds.includes(g.id))
+    if (!selectedGroups.some((g) => g.memberIds.includes(guest.id))) return false
+  }
   if (!matchesRsvp(guest.isAttendingWedding, filters.wedding)) return false
   if (!matchesRsvp(guest.isAttendingWelcome, filters.welcome)) return false
   if (filters.rehearsal !== 'any') {
@@ -85,8 +101,14 @@ export function matchesFilters(guest: AudienceGuest, filters: AudienceFilters): 
 const RSVP_LABELS: Record<Exclude<RsvpChoice, 'any'>, string> = { yes: 'yes', no: 'no', pending: 'pending' }
 
 /** Short human description of a filter set, stored with each broadcast */
-export function describeFilters(filters: AudienceFilters): string {
+export function describeFilters(filters: AudienceFilters, itineraryGroups: AudienceItineraryGroup[] = []): string {
   const parts: string[] = []
+  if (filters.itineraryGroupIds.length > 0) {
+    const names = filters.itineraryGroupIds
+      .map((id) => itineraryGroups.find((g) => g.id === id)?.name)
+      .filter((name): name is string => Boolean(name))
+    if (names.length > 0) parts.push(`Itinerary: ${names.join(', ')}`)
+  }
   if (filters.wedding !== 'any') parts.push(`Wedding: ${RSVP_LABELS[filters.wedding]}`)
   if (filters.welcome !== 'any') parts.push(`Welcome party: ${RSVP_LABELS[filters.welcome]}`)
   if (filters.rehearsal !== 'any') parts.push(`Rehearsal dinner: ${RSVP_LABELS[filters.rehearsal]}`)

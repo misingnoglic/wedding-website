@@ -1,5 +1,5 @@
 import { db } from '@/lib/db'
-import { EntryData, GroupMembers, saidYes } from '@/lib/itinerary'
+import { EntryData, GroupMembers, resolveItineraryGroups } from '@/lib/itinerary'
 
 export async function loadItinerary() {
   const [rows, groups, guests] = await Promise.all([
@@ -41,17 +41,18 @@ export async function loadItinerary() {
     groupIds: e.groups.map((g) => g.groupId),
     guestIds: e.guests.map((g) => g.guestId),
   }))
-  const groupList = groups.map((g) => ({
-    id: g.id,
-    name: g.name,
-    rsvpEvent: g.rsvpEvent,
-    memberIds: g.members.map((m) => m.guestId), // Added by hand
-    // Everyone who RSVP'd yes, when the group is tied to an event
-    autoMemberIds: g.rsvpEvent
-      ? guests.filter((x) => saidYes(g.rsvpEvent, x, x.family.isRehearsalDinnerInvited)).map((x) => x.id)
-      : [],
+  const resolvedGroups = resolveItineraryGroups(
+    groups,
+    guests.map((x) => ({ ...x, isRehearsalDinnerInvited: x.family.isRehearsalDinnerInvited })),
+  )
+  const groupList = resolvedGroups.map(({ id, name, rsvpEvent, memberIds, autoMemberIds }) => ({
+    id,
+    name,
+    rsvpEvent,
+    memberIds, // Added by hand
+    autoMemberIds, // Everyone who RSVP'd yes, when the group is tied to an event
   }))
-  const groupMembers: GroupMembers = new Map(groupList.map((g) => [g.id, new Set([...g.memberIds, ...g.autoMemberIds])]))
+  const groupMembers: GroupMembers = new Map(resolvedGroups.map((g) => [g.id, new Set(g.allMemberIds)]))
 
   return { entries, groups: groupList, groupMembers }
 }

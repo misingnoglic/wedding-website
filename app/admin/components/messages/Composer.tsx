@@ -9,7 +9,14 @@ import {
 } from '@/app/actions/sms'
 import { formatPhoneNumber } from '@/lib/phone'
 import { describeSmsError, isAccountError } from '@/lib/smsStatus'
-import { findUnknownPlaceholders, groupRecipients, PLACEHOLDERS, Recipient, renderTemplate } from '@/lib/smsAudience'
+import {
+  AudienceItineraryGroup,
+  findUnknownPlaceholders,
+  groupRecipients,
+  PLACEHOLDERS,
+  Recipient,
+  renderTemplate,
+} from '@/lib/smsAudience'
 import {
   estimateSmsCost,
   findUnicodeChars,
@@ -28,6 +35,7 @@ import { contactName, retrySummary } from './utils'
 interface ComposerProps {
   allGuests: FlatGuest[]
   adminGuests: FlatGuest[] // Test messages go to one of these
+  itineraryGroups: AudienceItineraryGroup[]
   twilioBalance?: number | null // Undefined while loading, null if Twilio couldn't be reached
   initialGuestIds?: string[]
   initialLabel?: string
@@ -46,6 +54,7 @@ const CHIP_LIMIT = 12
 export default function Composer({
   allGuests,
   adminGuests,
+  itineraryGroups,
   twilioBalance,
   initialGuestIds = [],
   initialLabel,
@@ -288,11 +297,13 @@ export default function Composer({
 
               <GuestSearch
                 guests={allGuests}
-                placeholder="Add a guest or family"
+                groups={itineraryGroups}
+                placeholder="Add a guest, family, or itinerary group"
                 autoFocus={initialGuestIds.length === 0}
                 isPicked={(g) => selectedIds.includes(g.id)}
                 onPick={(g) => addGuests([g])}
                 onPickFamily={(guests) => addGuests(guests)}
+                onPickGroup={(group, guests) => addGuests(guests, `Itinerary: ${group.name}`)}
               />
 
               <button
@@ -300,11 +311,12 @@ export default function Composer({
                 onClick={() => setShowBuilder((v) => !v)}
                 className="text-xs font-karla font-semibold text-sage hover:text-black cursor-pointer"
               >
-                {showBuilder ? 'Hide groups' : '+ Add a group (RSVP, hotel, login…)'}
+                {showBuilder ? 'Hide groups' : '+ Add a group (itinerary, RSVP, hotel, login…)'}
               </button>
               {showBuilder && (
                 <AudienceBuilder
                   guests={allGuests}
+                  itineraryGroups={itineraryGroups}
                   onAdd={(guests, label) => {
                     addGuests(guests, label)
                     setShowBuilder(false)

@@ -378,29 +378,41 @@ function GroupsView({ groups, families, busy, run }: { groups: AdminGroup[]; fam
         openId === g.id ? (
           <GroupEditor key={g.id} group={g} families={families} busy={busy} run={run} onClose={() => setOpenId(null)} />
         ) : (
-          <button
+          <div
             key={g.id}
-            type="button"
-            onClick={() => setOpenId(g.id)}
-            className="w-full text-left bg-white rounded-2xl border border-zinc-200/80 shadow-sm p-4 hover:border-zinc-400 cursor-pointer"
+            className="bg-white rounded-2xl border border-zinc-200/80 shadow-sm p-4 hover:border-zinc-400 flex items-start gap-3"
           >
-            <span className="block font-sans text-black">
-              {g.name} <span className="text-xs text-zinc-400">({allMembers(g).size})</span>
-            </span>
-            {g.rsvpEvent && (
-              <span className="block text-xs text-sage">
-                Everyone who RSVP&rsquo;d yes to the {RSVP_EVENT_LABELS[g.rsvpEvent as RsvpEvent]?.toLowerCase()}
-                {g.memberIds.length > 0 && ', plus people added by hand'}
+            <button
+              type="button"
+              onClick={() => setOpenId(g.id)}
+              className="flex-1 min-w-0 text-left cursor-pointer"
+            >
+              <span className="block font-sans text-black">
+                {g.name} <span className="text-xs text-zinc-400">({allMembers(g).size})</span>
               </span>
+              {g.rsvpEvent && (
+                <span className="block text-xs text-sage">
+                  Everyone who RSVP&rsquo;d yes to the {RSVP_EVENT_LABELS[g.rsvpEvent as RsvpEvent]?.toLowerCase()}
+                  {g.memberIds.length > 0 && ', plus people added by hand'}
+                </span>
+              )}
+              <span className="block mt-1 text-xs text-zinc-500 leading-relaxed">
+                {[...allMembers(g)]
+                  .map((id) => guestNames.get(id))
+                  .filter((n): n is string => !!n)
+                  .sort((a, b) => lastNameKey(a).localeCompare(lastNameKey(b)))
+                  .join(', ') || 'Nobody yet'}
+              </span>
+            </button>
+            {allMembers(g).size > 0 && (
+              <Link
+                href={`/admin?tab=messages&group=${encodeURIComponent(g.id)}`}
+                className="shrink-0 rounded-full border border-zinc-200 px-3 py-1.5 text-xs font-karla text-zinc-600 hover:border-sage hover:text-black transition-colors"
+              >
+                Text group
+              </Link>
             )}
-            <span className="block mt-1 text-xs text-zinc-500 leading-relaxed">
-              {[...allMembers(g)]
-                .map((id) => guestNames.get(id))
-                .filter((n): n is string => !!n)
-                .sort((a, b) => lastNameKey(a).localeCompare(lastNameKey(b)))
-                .join(', ') || 'Nobody yet'}
-            </span>
-          </button>
+          </div>
         ),
       )}
     </div>
