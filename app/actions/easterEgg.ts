@@ -13,12 +13,12 @@ export async function recordProposalEasterEgg(targetName?: string) {
     if (familyId) {
       family = await db.family.findUnique({
         where: { id: familyId },
-        select: { id: true, name: true, isAdmin: true },
+        select: { id: true, name: true, adminRole: true },
       })
     }
 
     const actorName = family ? family.name : 'Curious Visitor (DevTools)'
-    const actorType = family ? (family.isAdmin ? 'ADMIN' : 'GUEST') : 'GUEST'
+    const actorType = family ? (family.adminRole === 'FULL' ? 'ADMIN' : 'GUEST') : 'GUEST'
     const targetDisplay = typeof targetName === 'string' && targetName.trim() ? targetName.trim() : 'none'
     const description = `${actorName} ran arya.propose(${targetDisplay}) in the developer console!`
 
@@ -51,12 +51,12 @@ export async function recordSqlInjectionEasterEgg(sqlInput: string, fieldName?: 
     if (familyId) {
       family = await db.family.findUnique({
         where: { id: familyId },
-        select: { id: true, name: true, isAdmin: true },
+        select: { id: true, name: true, adminRole: true },
       })
     }
 
     const actorName = family ? family.name : 'Curious Visitor (DevTools)'
-    const actorType = family ? (family.isAdmin ? 'ADMIN' : 'GUEST') : 'GUEST'
+    const actorType = family ? (family.adminRole === 'FULL' ? 'ADMIN' : 'GUEST') : 'GUEST'
     const cleanInput = sqlInput ? sqlInput.slice(0, 100).trim() : ''
     const fieldInfo = fieldName ? ` in ${fieldName}` : ''
     const description = `${actorName} triggered SQL injection check${fieldInfo}: "${cleanInput}"`

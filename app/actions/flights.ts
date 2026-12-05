@@ -176,7 +176,7 @@ export async function copyGuestFlights(sourceGuestId: string, targetGuestId: str
   const change = `${target.name} (arrival: ${flights.arrivalFlightNumber} (${flights.arrivalDate}), departure: ${flights.departureFlightNumber} (${flights.departureDate}), copied from ${source.name})`
   await logAuditEvent({
     familyId: family.id,
-    actorType: family.isAdmin ? 'ADMIN' : 'GUEST',
+    actorType: family.adminRole === 'FULL' ? 'ADMIN' : 'GUEST',
     actorName: family.name,
     eventType: 'RSVP_UPDATED',
     description: `${family.name}: ${change}`,

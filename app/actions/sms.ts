@@ -3,7 +3,7 @@
 import { revalidatePath } from 'next/cache'
 import { db } from '@/lib/db'
 import { logAuditEvent } from '@/lib/audit'
-import { getAuthenticatedAdmin } from '@/lib/auth'
+import { getAuthenticatedAdmin, getAuthenticatedAdminViewer } from '@/lib/auth'
 import { getBroadcastMessages, getBroadcastReach, getBroadcasts, retryBroadcastFailures, sendBroadcastBatch } from '@/lib/broadcasts'
 import { dismissThread, getInboxThreads, getThreadMessages, markThreadRead } from '@/lib/inbox'
 import { formatPhoneNumber, getPhoneKey } from '@/lib/phone'
@@ -54,12 +54,12 @@ export async function sendReactionAction(messageId: string, verb: ReactionVerb) 
 }
 
 export async function getInboxThreadsAction() {
-  await getAuthenticatedAdmin()
+  await getAuthenticatedAdminViewer()
   return getInboxThreads()
 }
 
 export async function getThreadMessagesAction(phoneKey: string) {
-  await getAuthenticatedAdmin()
+  await getAuthenticatedAdminViewer()
   return getThreadMessages(phoneKey)
 }
 
@@ -136,7 +136,7 @@ export async function syncSmsStatusesAction() {
  * Null when Twilio can't be reached, which usually means the account is suspended or the credentials were rejected.
  */
 export async function getTwilioStatsAction() {
-  await getAuthenticatedAdmin()
+  await getAuthenticatedAdminViewer()
   try {
     return await getTwilioStats()
   } catch (error) {
@@ -146,16 +146,16 @@ export async function getTwilioStatsAction() {
 }
 
 export async function getBroadcastsAction() {
-  await getAuthenticatedAdmin()
+  await getAuthenticatedAdminViewer()
   return getBroadcasts()
 }
 
 export async function getBroadcastReachAction() {
-  await getAuthenticatedAdmin()
+  await getAuthenticatedAdminViewer()
   return getBroadcastReach()
 }
 
 export async function getBroadcastMessagesAction(broadcastId: string) {
-  await getAuthenticatedAdmin()
+  await getAuthenticatedAdminViewer()
   return getBroadcastMessages(broadcastId)
 }

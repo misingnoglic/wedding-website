@@ -11,11 +11,12 @@ import GroupsPanel from '../seating/GroupsPanel'
 interface SeatingTabProps {
   guests: FlatGuest[]
   seating: SeatingData
+  canEdit: boolean
 }
 
 type SeatingView = 'groups' | 'ratings'
 
-export default function SeatingTab({ guests, seating }: SeatingTabProps) {
+export default function SeatingTab({ guests, seating, canEdit }: SeatingTabProps) {
   const [view, setView] = useState<SeatingView>(seating.groups.length === 0 ? 'groups' : 'ratings')
   const [error, setError] = useState<string | null>(null)
   const [, startTransition] = useTransition()
@@ -35,6 +36,10 @@ export default function SeatingTab({ guests, seating }: SeatingTabProps) {
 
   // Apply the edit locally right away, then persist it; revalidation replaces the optimistic copy
   const run: RunSeatingAction = (patch, action) => {
+    if (!canEdit) {
+      setError('Read-only admin access: seating changes are disabled.')
+      return
+    }
     setError(null)
     startTransition(async () => {
       if (patch) addPatch(patch)

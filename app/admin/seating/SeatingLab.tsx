@@ -68,7 +68,7 @@ function appendHistory(history: HistoryPoint[], points: HistoryPoint[]): History
   return next
 }
 
-export default function SeatingLab({ data }: { data: LabData }) {
+export default function SeatingLab({ data, canEdit = true }: { data: LabData; canEdit?: boolean }) {
   // ---- Inputs --------------------------------------------------------------------------------
   const poolGuests = useMemo(
     () => data.guests.filter(isInSeatingPool).sort((a, b) => a.familyName.localeCompare(b.familyName) || a.name.localeCompare(b.name)),
@@ -313,6 +313,7 @@ export default function SeatingLab({ data }: { data: LabData }) {
   }
 
   const savePlan = (name: string, overwriteId: string | null) => {
+    if (!canEdit) return notify('bad', 'Read-only admin access: saving seating plans is disabled.')
     const assignments = problem.seats.flatMap((seat, s) => {
       const token = guestAt[s]
       if (token >= problem.n) return []
@@ -335,19 +336,23 @@ export default function SeatingLab({ data }: { data: LabData }) {
     })
   }
 
-  const deletePlan = (plan: LabPlan) =>
+  const deletePlan = (plan: LabPlan) => {
+    if (!canEdit) return notify('bad', 'Read-only admin access: deleting seating plans is disabled.')
     startSaving(async () => {
       const result = await deleteSeatingPlan(plan.id)
       if ('error' in result) return notify('bad', result.error)
       if (loadedPlanId === plan.id) setLoadedPlanId(null)
       notify('good', `Deleted “${plan.name}”`)
     })
+  }
 
-  const saveDefaults = () =>
+  const saveDefaults = () => {
+    if (!canEdit) return notify('bad', 'Read-only admin access: saving defaults is disabled.')
     startSaving(async () => {
       const result = await saveSeatingSettings({ objective, layout })
       notify('error' in result ? 'bad' : 'good', 'error' in result ? result.error : 'Saved as the defaults for next time')
     })
+  }
 
   // ---- Summary -------------------------------------------------------------------------------
   const happiness = scorer.h

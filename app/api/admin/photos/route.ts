@@ -1,12 +1,12 @@
 import { NextResponse } from 'next/server'
 import { db } from '@/lib/db'
-import { isAdminSession } from '@/lib/auth'
+import { canViewAdminSession, isAdminSession } from '@/lib/auth'
 import { signR2ViewUrl } from '@/lib/r2'
 import { enqueueFaceJobs, triggerGlobalRegroup } from '@/lib/faceQueue'
 import { attendingAnyEventWhere } from '@/lib/feedData'
 
 export async function GET() {
-  if (!(await isAdminSession())) {
+  if (!(await canViewAdminSession())) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
   }
 

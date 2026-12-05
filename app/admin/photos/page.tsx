@@ -1,12 +1,16 @@
 import Link from 'next/link'
-import { getAuthenticatedAdmin } from '@/lib/auth'
+import { getAuthenticatedAdminViewer } from '@/lib/auth'
+import { isFullAdmin } from '@/lib/adminRole'
+import ReadOnlyBanner from '@/app/admin/components/ReadOnlyBanner'
 import AdminPhotosClient from './AdminPhotosClient'
 
 export default async function AdminPhotosPage() {
-  await getAuthenticatedAdmin()
+  const adminFamily = await getAuthenticatedAdminViewer()
+  const canEdit = isFullAdmin(adminFamily.adminRole)
 
   return (
     <div className="w-full max-w-6xl px-4 py-8 mx-auto space-y-6">
+      {!canEdit && <ReadOnlyBanner />}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-3xl md:text-4xl font-sans text-black">Photos &amp; Face Admin</h1>
@@ -30,7 +34,7 @@ export default async function AdminPhotosPage() {
         </div>
       </div>
 
-      <AdminPhotosClient />
+      <AdminPhotosClient canEdit={canEdit} />
     </div>
   )
 }

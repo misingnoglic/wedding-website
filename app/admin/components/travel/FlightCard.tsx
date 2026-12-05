@@ -11,6 +11,7 @@ import { FlatGuest } from '../../types'
 interface FlightCardProps {
   flight: FlightOnBoard
   guestsById: Map<string, FlatGuest>
+  canEdit: boolean
   onOpenEditGuest: (guest: FlatGuest) => void
   showDay?: boolean
   children?: ReactNode
@@ -34,7 +35,7 @@ function badgeClass(flight: FlightOnBoard) {
   return 'bg-emerald-100 text-emerald-800 border-emerald-200'
 }
 
-export default function FlightCard({ flight, guestsById, onOpenEditGuest, showDay, children }: FlightCardProps) {
+export default function FlightCard({ flight, guestsById, canEdit, onOpenEditGuest, showDay, children }: FlightCardProps) {
   const arrival = flight.direction === 'ARRIVAL'
   const [editing, setEditing] = useState(false)
   const [form, setForm] = useState<AdminTimesInput>({
@@ -94,6 +95,13 @@ export default function FlightCard({ flight, guestsById, onOpenEditGuest, showDa
       <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-zinc-600">
         {flight.guests.map((g) => {
           const guest = guestsById.get(g.id)
+          if (!canEdit) {
+            return (
+              <span key={g.id} className="text-left">
+                {g.name} <span className="text-zinc-400">({g.familyName})</span>
+              </span>
+            )
+          }
           return (
             <button
               key={g.id}
@@ -108,33 +116,35 @@ export default function FlightCard({ flight, guestsById, onOpenEditGuest, showDa
         })}
       </div>
 
-      <div className="flex flex-wrap items-center gap-2 pt-1">
-        <button
-          type="button"
-          onClick={() => setEditing(!editing)}
-          className={`${smallButton} bg-zinc-100 text-zinc-700 hover:bg-zinc-200`}
-        >
-          Edit times
-        </button>
-        <button
-          type="button"
-          disabled={pending}
-          onClick={() => run('refresh', () => refreshFlightFromAirline(flight.id))}
-          className={`${smallButton} bg-zinc-100 text-zinc-700 hover:bg-zinc-200`}
-        >
-          {pending && running === 'refresh' ? 'Checking airlines…' : 'Refresh from airline data'}
-        </button>
-        {hasAdminTimes && (
+      {canEdit && (
+        <div className="flex flex-wrap items-center gap-2 pt-1">
+          <button
+            type="button"
+            onClick={() => setEditing(!editing)}
+            className={`${smallButton} bg-zinc-100 text-zinc-700 hover:bg-zinc-200`}
+          >
+            Edit times
+          </button>
           <button
             type="button"
             disabled={pending}
-            onClick={() => run('clear', () => clearFlightAdminTimes(flight.id))}
-            className={`${smallButton} text-red-600 hover:bg-red-50`}
+            onClick={() => run('refresh', () => refreshFlightFromAirline(flight.id))}
+            className={`${smallButton} bg-zinc-100 text-zinc-700 hover:bg-zinc-200`}
           >
-            {pending && running === 'clear' ? 'Clearing…' : 'Clear admin times'}
+            {pending && running === 'refresh' ? 'Checking airlines…' : 'Refresh from airline data'}
           </button>
-        )}
-      </div>
+          {hasAdminTimes && (
+            <button
+              type="button"
+              disabled={pending}
+              onClick={() => run('clear', () => clearFlightAdminTimes(flight.id))}
+              className={`${smallButton} text-red-600 hover:bg-red-50`}
+            >
+              {pending && running === 'clear' ? 'Clearing…' : 'Clear admin times'}
+            </button>
+          )}
+        </div>
+      )}
 
       {feedback && (feedback.error || feedback.message) && (
         <p className={`text-xs ${feedback.error ? 'text-red-600' : 'text-emerald-700'}`}>{feedback.error || feedback.message}</p>

@@ -27,7 +27,7 @@ export async function POST(
   const post = await db.post.findFirst({
     where: {
       id: postId,
-      ...(session.family.isAdmin ? {} : { hiddenAt: null }),
+      ...(session.family.adminRole === 'FULL' ? {} : { hiddenAt: null }),
     },
     select: { id: true },
   })

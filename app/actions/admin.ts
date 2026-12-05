@@ -6,6 +6,7 @@ import { redirect } from 'next/navigation'
 import { after } from 'next/server'
 import { db } from '@/lib/db'
 import { createSession, getAuthenticatedAdmin } from '@/lib/auth'
+import { ADMIN_ROLE_LABELS, parseAdminRole } from '@/lib/adminRole'
 import { logAuditEvent } from '@/lib/audit'
 import { linkGuestFlights, lookUpFlightsAfterResponse } from '@/lib/flightData'
 import { IMPERSONATION_COOKIE } from '@/lib/analytics'
@@ -53,7 +54,7 @@ export async function createFamilyAdmin(prevState: unknown, formData: FormData) 
   const name = rawName.trim()
   const rawPassword = formData.get('password') as string || ''
   const password = rawPassword.trim()
-  const isAdmin = formData.get('isAdmin') === 'true' || formData.get('isAdmin') === 'on'
+  const adminRole = parseAdminRole(formData.get('adminRole'))
   const isRehearsalDinnerInvited = formData.get('isRehearsalDinnerInvited') === 'true' || formData.get('isRehearsalDinnerInvited') === 'on'
 
   if (!name || name.length < 2) {
@@ -110,7 +111,7 @@ export async function createFamilyAdmin(prevState: unknown, formData: FormData) 
       data: {
         name,
         password,
-        isAdmin,
+        adminRole,
         isRehearsalDinnerInvited,
         guests: {
           create: guestsToCreate,
@@ -150,12 +151,16 @@ export async function updateFamilyAdmin(prevState: unknown, formData: FormData) 
   const name = rawName.trim()
   const rawPassword = formData.get('password') as string || ''
   const password = rawPassword.trim()
-  const isAdmin = formData.get('isAdmin') === 'true' || formData.get('isAdmin') === 'on'
+  const adminRole = parseAdminRole(formData.get('adminRole'))
   const isRehearsalDinnerInvited = formData.get('isRehearsalDinnerInvited') === 'true' || formData.get('isRehearsalDinnerInvited') === 'on'
   const persianTime = formData.get('persianTime') === 'true' || formData.get('persianTime') === 'on'
 
   if (!familyId) {
     return { error: 'Missing family ID.' }
+  }
+
+  if (familyId === admin.id && adminRole !== 'FULL') {
+    return { error: 'You cannot remove your own Full Admin access.' }
   }
 
   if (!name || name.length < 2) {
@@ -189,7 +194,7 @@ export async function updateFamilyAdmin(prevState: unknown, formData: FormData) 
       data: {
         name,
         password,
-        isAdmin,
+        adminRole,
         isRehearsalDinnerInvited,
         persianTime,
       },
@@ -200,7 +205,7 @@ export async function updateFamilyAdmin(prevState: unknown, formData: FormData) 
       actorType: 'ADMIN',
       actorName: `${admin.name} (Admin)`,
       eventType: 'FAMILY_UPDATED',
-      description: `Updated family party "${name}" (Code: ${password}, Admin: ${isAdmin ? 'Yes' : 'No'}).`,
+      description: `Updated family party "${name}" (Code: ${password}, Admin: ${ADMIN_ROLE_LABELS[adminRole]}).`,
     })
 
     revalidatePath('/admin')

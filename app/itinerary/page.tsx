@@ -32,7 +32,7 @@ export default async function Itinerary({ searchParams }: { searchParams: Promis
     const family = session?.family ?? null
     const { entries, groups, groupMembers } = await loadItinerary()
 
-    const isAdmin = family?.isAdmin ?? false
+    const isAdmin = family?.adminRole === 'FULL'
     const previewing = isAdmin && !!as
 
     // Who the page is for: a family, a logged-out visitor (null), or admins seeing everything

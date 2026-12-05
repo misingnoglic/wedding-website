@@ -31,13 +31,13 @@ export default async function FeedPage() {
     loadFeedPosts({
       viewerFamilyId: session.family.id,
       viewerGuestId: activeGuestId ?? partyGuests[0]?.id ?? null,
-      viewerIsAdmin: session.family.isAdmin,
+      viewerIsAdmin: session.family.adminRole === 'FULL',
       limit: 24,
     }),
     loadFeedPosts({
       viewerFamilyId: session.family.id,
       viewerGuestId: activeGuestId ?? partyGuests[0]?.id ?? null,
-      viewerIsAdmin: session.family.isAdmin,
+      viewerIsAdmin: session.family.adminRole === 'FULL',
       pinnedOnly: true,
       limit: 3,
     }),
@@ -59,7 +59,7 @@ export default async function FeedPage() {
         pinnedPosts={pinnedPosts}
         partyGuests={partyGuests}
         initialActiveGuestId={activeGuestId}
-        isAdmin={session.family.isAdmin}
+        isAdmin={session.family.adminRole === 'FULL'}
         guestDirectory={guestDirectory}
       />
     </div>

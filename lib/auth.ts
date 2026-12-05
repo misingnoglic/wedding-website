@@ -1,6 +1,7 @@
 import { cookies } from 'next/headers'
 import { redirect, notFound } from 'next/navigation'
 import { db } from '@/lib/db'
+import { type AdminRole, canViewAdmin, isFullAdmin } from '@/lib/adminRole'
 import {
   generateSessionToken,
   isLegacyCookieAllowed,
@@ -14,7 +15,11 @@ import {
 export interface SessionIdentity {
   token: string | null
   familyId: string
+  adminRole: AdminRole
+  /** True only for FULL admins (write access + moderation + impersonation). */
   isAdmin: boolean
+  /** True for both FULL and READ_ONLY admins (read-only access to /admin views). */
+  canViewAdmin: boolean
   guestId: string | null
   impersonatedByFamilyId: string | null
 }
@@ -100,7 +105,7 @@ export async function getOptionalSessionIdentity(): Promise<SessionIdentity | nu
           guestId: true,
           impersonatedByFamilyId: true,
           lastSeenAt: true,
-          family: { select: { isAdmin: true } },
+          family: { select: { adminRole: true } },
         },
       })
       if (session) {
@@ -112,7 +117,9 @@ export async function getOptionalSessionIdentity(): Promise<SessionIdentity | nu
         return {
           token: session.token,
           familyId: session.familyId,
-          isAdmin: session.family.isAdmin,
+          adminRole: session.family.adminRole,
+          isAdmin: isFullAdmin(session.family.adminRole),
+          canViewAdmin: canViewAdmin(session.family.adminRole),
           guestId: session.guestId,
           impersonatedByFamilyId: session.impersonatedByFamilyId,
         }
@@ -135,7 +142,7 @@ export async function getOptionalSessionIdentity(): Promise<SessionIdentity | nu
   try {
     const family = await db.family.findUnique({
       where: { id: legacyFamilyId },
-      select: { id: true, isAdmin: true },
+      select: { id: true, adminRole: true },
     })
     if (!family) return null
 
@@ -143,7 +150,9 @@ export async function getOptionalSessionIdentity(): Promise<SessionIdentity | nu
     return {
       token: upgradedToken,
       familyId: family.id,
-      isAdmin: family.isAdmin,
+      adminRole: family.adminRole,
+      isAdmin: isFullAdmin(family.adminRole),
+      canViewAdmin: canViewAdmin(family.adminRole),
       guestId: null,
       impersonatedByFamilyId: null,
     }
@@ -212,6 +221,11 @@ export async function isAdminSession() {
   return identity?.isAdmin ?? false
 }
 
+export async function canViewAdminSession() {
+  const identity = await getOptionalSessionIdentity()
+  return identity?.canViewAdmin ?? false
+}
+
 export async function getAuthenticatedFamily(redirectPath: string = '/rsvp') {
   const family = await getOptionalAuthenticatedFamily()
 
@@ -223,10 +237,27 @@ export async function getAuthenticatedFamily(redirectPath: string = '/rsvp') {
   return family
 }
 
+/**
+ * Requires FULL admin privileges (write access, mutations, impersonation).
+ * Fail-closed: READ_ONLY admins trigger notFound().
+ */
 export async function getAuthenticatedAdmin() {
   const family = await getOptionalAuthenticatedFamily()
 
-  if (!family || !family.isAdmin) {
+  if (!family || !isFullAdmin(family.adminRole)) {
+    notFound()
+  }
+
+  return family
+}
+
+/**
+ * Allows both FULL and READ_ONLY admins (read-only pages and read-only actions).
+ */
+export async function getAuthenticatedAdminViewer() {
+  const family = await getOptionalAuthenticatedFamily()
+
+  if (!family || !canViewAdmin(family.adminRole)) {
     notFound()
   }
 

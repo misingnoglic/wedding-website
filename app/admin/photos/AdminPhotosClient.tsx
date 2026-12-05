@@ -72,7 +72,7 @@ interface AdminPhotosData {
 
 type AdminTab = 'who' | 'seed' | 'unsure' | 'settings' | 'posts'
 
-export default function AdminPhotosClient() {
+export default function AdminPhotosClient({ canEdit = true }: { canEdit?: boolean }) {
   const [data, setData] = useState<AdminPhotosData | null>(null)
   const [loading, setLoading] = useState(true)
   const [tab, setTab] = useState<AdminTab>('who')
@@ -128,6 +128,10 @@ export default function AdminPhotosClient() {
   }, [hasActiveJobs, refresh])
 
   async function handleSeedTagFace(mediaId: string, faceId: string, guestId: string) {
+    if (!canEdit) {
+      alert('Read-only admin access: tagging is disabled.')
+      return
+    }
     setBusyMsg('Tagging face...')
     try {
       const res = await fetch('/api/feed/tags', {
@@ -166,6 +170,10 @@ export default function AdminPhotosClient() {
   }
 
   async function runAction(payload: Record<string, unknown>, label: string) {
+    if (!canEdit) {
+      alert('Read-only admin access: photo admin actions are disabled.')
+      return
+    }
     setBusyMsg(label)
     try {
       const res = await fetch('/api/admin/photos', {
@@ -184,6 +192,11 @@ export default function AdminPhotosClient() {
   }
 
   async function handleSeedUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    if (!canEdit) {
+      e.target.value = ''
+      alert('Read-only admin access: uploading seed photos is disabled.')
+      return
+    }
     const files = e.target.files ? Array.from(e.target.files) : []
     e.target.value = ''
     if (files.length === 0) return

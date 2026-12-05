@@ -1,6 +1,8 @@
 import { Metadata } from 'next'
 import Link from 'next/link'
-import { getAuthenticatedAdmin } from '@/lib/auth'
+import { getAuthenticatedAdminViewer } from '@/lib/auth'
+import { isFullAdmin } from '@/lib/adminRole'
+import ReadOnlyBanner from '@/app/admin/components/ReadOnlyBanner'
 import { db } from '@/lib/db'
 import { describeDevice, formatDuration } from '@/lib/analytics'
 import {
@@ -30,7 +32,8 @@ function href(params: Params, changes: Partial<Params>) {
 }
 
 export default async function AnalyticsPage({ searchParams }: { searchParams: Promise<Params> }) {
-  await getAuthenticatedAdmin()
+  const adminFamily = await getAuthenticatedAdminViewer()
+  const canEdit = isFullAdmin(adminFamily.adminRole)
   const params = await searchParams
   const range = parseRange(params.range)
   const includeAdmins = params.admins === '1'
@@ -39,6 +42,7 @@ export default async function AnalyticsPage({ searchParams }: { searchParams: Pr
 
   return (
     <div className="w-full max-w-6xl mx-auto px-4 py-8 animate-fade-in font-karla">
+      {!canEdit && <ReadOnlyBanner />}
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-6">
         <div>
           <Link href={params.family || params.visitor ? href({ range: params.range, admins: params.admins }, {}) : '/admin'} className="text-xs text-zinc-500 hover:text-black">
@@ -334,7 +338,7 @@ async function FamilyView({ familyId, includeAdmins, params }: { familyId: strin
 
   return (
     <div className="space-y-6">
-      {!family.isAdmin && <Toggles params={params} range="7d" includeAdmins={includeAdmins} showRange={false} />}
+      {family.adminRole !== 'FULL' && <Toggles params={params} range="7d" includeAdmins={includeAdmins} showRange={false} />}
       <Card
         title={family.name}
         subtitle={

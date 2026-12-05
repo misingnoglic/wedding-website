@@ -1,5 +1,6 @@
 import { Metadata } from 'next'
-import { getAuthenticatedAdmin } from '@/lib/auth'
+import { getAuthenticatedAdminViewer } from '@/lib/auth'
+import { isFullAdmin } from '@/lib/adminRole'
 import { db } from '@/lib/db'
 import { loadFlightBoard } from '@/lib/flightData'
 import { getInboxThreads } from '@/lib/inbox'
@@ -25,8 +26,9 @@ export const maxDuration = 60
 
 export default async function AdminPage({ searchParams }: { searchParams: Promise<{ tab?: string; phone?: string; group?: string }> }) {
   const { tab, phone, group } = await searchParams
-  // Secret access: If not logged in as admin, triggers Next.js notFound() (404)
-  const adminFamily = await getAuthenticatedAdmin()
+  // Secret access: If not logged in as admin (FULL or READ_ONLY), triggers Next.js notFound() (404)
+  const adminFamily = await getAuthenticatedAdminViewer()
+  const canEdit = isFullAdmin(adminFamily.adminRole)
 
   // Fetch all families and their guests
   const familyRows = await db.family.findMany({
@@ -39,9 +41,11 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
   })
 
   // Flag guests whose number keeps failing so we know to ask for a new one
+  // Redact passwords of FULL admin families when viewed by a READ_ONLY admin
   const phoneProblems = await getPhoneProblems()
   const families = familyRows.map((f) => ({
     ...f,
+    password: !canEdit && f.adminRole === 'FULL' ? '' : f.password,
     guests: f.guests.map((g) => ({
       ...g,
       phoneProblem: (g.phoneNumber && phoneProblems.get(getPhoneKey(g.phoneNumber))) || null,

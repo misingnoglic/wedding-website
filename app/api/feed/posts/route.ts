@@ -61,7 +61,7 @@ export async function GET(req: Request) {
   const result = await loadFeedPosts({
     viewerFamilyId: session.family.id,
     viewerGuestId: session.guestId ?? session.family.guests[0]?.id ?? null,
-    viewerIsAdmin: session.family.isAdmin,
+    viewerIsAdmin: session.family.adminRole === 'FULL',
     postId,
     event,
     kind: kindParam === 'photo' || kindParam === 'video' ? kindParam : null,
@@ -240,7 +240,7 @@ export async function POST(req: Request) {
   const { posts } = await loadFeedPosts({
     viewerFamilyId: session.family.id,
     viewerGuestId: postingGuest.id,
-    viewerIsAdmin: session.family.isAdmin,
+    viewerIsAdmin: session.family.adminRole === 'FULL',
     postId: post.id,
     limit: 1,
   })

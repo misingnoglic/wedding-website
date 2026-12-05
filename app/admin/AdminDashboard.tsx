@@ -5,6 +5,7 @@ import {
   SW_NOTIFICATION_NAVIGATE_EVENT,
   type NotificationNavigateDetail,
 } from '@/app/components/ServiceWorkerRegistrar'
+import { type AdminRole, isFullAdmin } from '@/lib/adminRole'
 import { isInSeatingPool } from '@/lib/seating'
 import type { InboxThread } from '@/lib/inbox'
 import type { FlightBoard } from '@/lib/flightData'
@@ -26,6 +27,7 @@ import AdminHeader from './components/AdminHeader'
 import AdminKpiCards from './components/AdminKpiCards'
 import AdminFilterBar from './components/AdminFilterBar'
 import AdminSidebar from './components/AdminSidebar'
+import ReadOnlyBanner from './components/ReadOnlyBanner'
 
 import FamiliesTab from './components/tabs/FamiliesTab'
 import GuestsTab from './components/tabs/GuestsTab'
@@ -57,7 +59,7 @@ interface AdminDashboardProps {
   currentAdmin: {
     id: string
     name: string
-    isAdmin: boolean
+    adminRole: AdminRole
   }
 }
 
@@ -73,6 +75,7 @@ export default function AdminDashboard({
   initialGroupId,
   currentAdmin,
 }: AdminDashboardProps) {
+  const canEdit = isFullAdmin(currentAdmin.adminRole)
   const [activeTab, setActiveTab] = useState<TabType>(initialTab || 'families')
   // Where the Messages tab should open (a conversation or a prefilled composer)
   const [messagesTarget, setMessagesTarget] = useState<MessagesTarget | undefined>(() => {
@@ -445,6 +448,7 @@ export default function AdminDashboard({
         {/* Header and KPIs are hidden on Messages so the inbox can fill the screen */}
         {!isMessagesTab && (
         <>
+        {!canEdit && <ReadOnlyBanner />}
         {/* Admin Header */}
         <AdminHeader
           currentAdmin={currentAdmin}
@@ -483,6 +487,7 @@ export default function AdminDashboard({
       {activeTab === 'families' && (
         <FamiliesTab
           families={filteredFamilies}
+          canEdit={canEdit}
           expandedFamilies={expandedFamilies}
           toggleFamilyExpanded={toggleFamilyExpanded}
           onOpenEditFamily={(f) => setEditFamilyTarget(f)}
@@ -503,6 +508,7 @@ export default function AdminDashboard({
       {activeTab === 'guests' && (
         <GuestsTab
           guests={filteredGuests}
+          canEdit={canEdit}
           onOpenEditGuest={(g) => setEditGuestTarget(g)}
           onOpenDeleteGuest={(g) => setDeleteGuestTarget(g)}
         />
@@ -513,6 +519,7 @@ export default function AdminDashboard({
           initialThreads={initialThreads}
           allGuests={allGuests}
           itineraryGroups={itineraryGroups}
+          canEdit={canEdit}
           currentAdminId={currentAdmin.id}
           currentAdminName={currentAdmin.name}
           onOpenMenu={() => setIsSidebarOpen(true)}
@@ -524,6 +531,7 @@ export default function AdminDashboard({
       {activeTab === 'dietary' && (
         <DietaryTab
           guests={allGuests}
+          canEdit={canEdit}
           onOpenEditGuest={(g) => setEditGuestTarget(g)}
         />
       )}
@@ -532,72 +540,77 @@ export default function AdminDashboard({
         <TravelTab
           guests={allGuests}
           flights={flights}
+          canEdit={canEdit}
           onOpenEditGuest={(g) => setEditGuestTarget(g)}
         />
       )}
 
       {activeTab === 'songs' && <SongsTab guests={allGuests} />}
 
-      {activeTab === 'predictions' && <PredictionsTab guests={allGuests} />}
+      {activeTab === 'predictions' && <PredictionsTab guests={allGuests} canEdit={canEdit} />}
 
-      {activeTab === 'seating' && <SeatingTab guests={allGuests} seating={seating} />}
+      {activeTab === 'seating' && <SeatingTab guests={allGuests} seating={seating} canEdit={canEdit} />}
 
       {activeTab === 'activity' && <ActivityLogTab auditEvents={initialAuditEvents} />}
 
       {/* Modals */}
-      <AddFamilyModal
-        key={`add-family-${isAddFamilyOpen}`}
-        isOpen={isAddFamilyOpen}
-        onClose={() => setIsAddFamilyOpen(false)}
-        isPending={isPending}
-        startTransition={startTransition}
-        setActionFeedback={setActionFeedback}
-      />
+      {canEdit && (
+        <>
+          <AddFamilyModal
+            key={`add-family-${isAddFamilyOpen}`}
+            isOpen={isAddFamilyOpen}
+            onClose={() => setIsAddFamilyOpen(false)}
+            isPending={isPending}
+            startTransition={startTransition}
+            setActionFeedback={setActionFeedback}
+          />
 
-      <EditFamilyModal
-        key={`edit-family-${editFamilyTarget?.id || 'empty'}`}
-        family={editFamilyTarget}
-        onClose={() => setEditFamilyTarget(null)}
-        isPending={isPending}
-        startTransition={startTransition}
-        setActionFeedback={setActionFeedback}
-      />
+          <EditFamilyModal
+            key={`edit-family-${editFamilyTarget?.id || 'empty'}`}
+            family={editFamilyTarget}
+            onClose={() => setEditFamilyTarget(null)}
+            isPending={isPending}
+            startTransition={startTransition}
+            setActionFeedback={setActionFeedback}
+          />
 
-      <DeleteFamilyModal
-        key={`del-family-${deleteFamilyTarget?.id || 'empty'}`}
-        family={deleteFamilyTarget}
-        onClose={() => setDeleteFamilyTarget(null)}
-        isPending={isPending}
-        startTransition={startTransition}
-        setActionFeedback={setActionFeedback}
-      />
+          <DeleteFamilyModal
+            key={`del-family-${deleteFamilyTarget?.id || 'empty'}`}
+            family={deleteFamilyTarget}
+            onClose={() => setDeleteFamilyTarget(null)}
+            isPending={isPending}
+            startTransition={startTransition}
+            setActionFeedback={setActionFeedback}
+          />
 
-      <AddGuestModal
-        key={`add-guest-${addGuestFamilyTarget?.id || 'empty'}`}
-        family={addGuestFamilyTarget}
-        onClose={() => setAddGuestFamilyTarget(null)}
-        isPending={isPending}
-        startTransition={startTransition}
-        setActionFeedback={setActionFeedback}
-      />
+          <AddGuestModal
+            key={`add-guest-${addGuestFamilyTarget?.id || 'empty'}`}
+            family={addGuestFamilyTarget}
+            onClose={() => setAddGuestFamilyTarget(null)}
+            isPending={isPending}
+            startTransition={startTransition}
+            setActionFeedback={setActionFeedback}
+          />
 
-      <EditGuestModal
-        key={`edit-guest-${editGuestTarget?.id || 'empty'}`}
-        guest={editGuestTarget}
-        onClose={() => setEditGuestTarget(null)}
-        isPending={isPending}
-        startTransition={startTransition}
-        setActionFeedback={setActionFeedback}
-      />
+          <EditGuestModal
+            key={`edit-guest-${editGuestTarget?.id || 'empty'}`}
+            guest={editGuestTarget}
+            onClose={() => setEditGuestTarget(null)}
+            isPending={isPending}
+            startTransition={startTransition}
+            setActionFeedback={setActionFeedback}
+          />
 
-      <DeleteGuestModal
-        key={`del-guest-${deleteGuestTarget?.id || 'empty'}`}
-        guest={deleteGuestTarget}
-        onClose={() => setDeleteGuestTarget(null)}
-        isPending={isPending}
-        startTransition={startTransition}
-        setActionFeedback={setActionFeedback}
-      />
+          <DeleteGuestModal
+            key={`del-guest-${deleteGuestTarget?.id || 'empty'}`}
+            guest={deleteGuestTarget}
+            onClose={() => setDeleteGuestTarget(null)}
+            isPending={isPending}
+            startTransition={startTransition}
+            setActionFeedback={setActionFeedback}
+          />
+        </>
+      )}
       </div>
     </div>
   )

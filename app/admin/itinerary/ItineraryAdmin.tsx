@@ -22,18 +22,23 @@ interface Props {
   entries: EntryData[]
   groups: AdminGroup[]
   families: AdminFamily[]
+  canEdit?: boolean
 }
 
 type View = 'events' | 'guests' | 'groups'
 type Run = (fn: () => Promise<{ error?: string }>, after?: () => void) => void
 
-export default function ItineraryAdmin({ entries, groups, families }: Props) {
+export default function ItineraryAdmin({ entries, groups, families, canEdit = true }: Props) {
   const router = useRouter()
   const [view, setView] = useState<View>('events')
   const [busy, startTransition] = useTransition()
   const [error, setError] = useState<string | null>(null)
 
   const run: Run = (fn, after) => {
+    if (!canEdit) {
+      setError('Read-only admin access: itinerary edits are disabled.')
+      return
+    }
     setError(null)
     startTransition(async () => {
       const res = await fn()

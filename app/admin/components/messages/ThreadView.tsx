@@ -14,6 +14,7 @@ interface ThreadViewProps {
   thread: InboxThread
   guests: FlatGuest[]
   messages: ThreadMessage[] | undefined
+  canEdit: boolean
   draft: string
   onDraftChange: (value: string) => void
   onSend: () => void
@@ -50,6 +51,7 @@ export default function ThreadView({
   thread,
   guests,
   messages,
+  canEdit,
   draft,
   onDraftChange,
   onSend,
@@ -96,7 +98,7 @@ export default function ThreadView({
           <h3 className="truncate text-sm font-sans font-semibold text-black">{name}</h3>
           <p className="truncate text-xs font-karla text-zinc-500">{subtitle}</p>
         </div>
-        {thread.needsReply && (
+        {canEdit && thread.needsReply && (
           <button
             type="button"
             onClick={onDismiss}
@@ -134,7 +136,7 @@ export default function ThreadView({
             const status = outbound ? statusLabel(msg.status, msg.errorCode) : null
             const reactions = byTarget.get(msg.id) ?? []
             // One reaction per message from us, and only on guests' texts that were saved
-            const canReact = !outbound && !msg.id.startsWith('pending-') && !reactions.some((r) => r.direction === 'outbound')
+            const canReact = canEdit && !outbound && !msg.id.startsWith('pending-') && !reactions.some((r) => r.direction === 'outbound')
             const meta = [
               outbound && msg.sentByName,
               formatTime(msg.createdAt),
@@ -223,13 +225,19 @@ export default function ThreadView({
         </div>
       )}
 
-      <ReplyBox
-        value={draft}
-        onChange={onDraftChange}
-        onSubmit={onSend}
-        isSending={isSending}
-        placeholder={`Text ${guestName}`}
-      />
+      {canEdit ? (
+        <ReplyBox
+          value={draft}
+          onChange={onDraftChange}
+          onSubmit={onSend}
+          isSending={isSending}
+          placeholder={`Text ${guestName}`}
+        />
+      ) : (
+        <div className="px-4 py-3 border-t border-zinc-200/80 bg-zinc-50 text-xs font-karla text-zinc-500 text-center">
+          Read-only admin view — sending messages is disabled.
+        </div>
+      )}
     </div>
   )
 }
