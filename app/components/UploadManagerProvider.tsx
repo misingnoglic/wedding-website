@@ -235,7 +235,7 @@ async function uploadVideoToR2Multipart(
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ mediaId, r2Key, uploadId, multipartTicket, abort: true }),
-    }).catch(() => {})
+    }).catch(() => { })
     throw err
   }
 }
@@ -285,7 +285,7 @@ export default function UploadManagerProvider({ children }: { children: React.Re
     setOriginalQualityState(value)
     try {
       localStorage.setItem(ORIGINAL_QUALITY_KEY, value ? 'true' : 'false')
-    } catch {}
+    } catch { }
   }, [])
 
   const acquireWakeLock = useCallback(async () => {
@@ -297,13 +297,13 @@ export default function UploadManagerProvider({ children }: { children: React.Re
       if (nav.wakeLock) {
         wakeLockRef.current = await nav.wakeLock.request('screen')
       }
-    } catch {}
+    } catch { }
   }, [])
 
   const releaseWakeLockIfIdle = useCallback(() => {
     if (promisesRef.current.size > 0) return
     if (wakeLockRef.current) {
-      wakeLockRef.current.release().catch(() => {})
+      wakeLockRef.current.release().catch(() => { })
       wakeLockRef.current = null
     }
   }, [])
@@ -314,7 +314,7 @@ export default function UploadManagerProvider({ children }: { children: React.Re
       controllers.forEach((c) => c.abort())
       draftItemsRef.current.forEach((item) => URL.revokeObjectURL(item.previewUrl))
       if (wakeLockRef.current) {
-        wakeLockRef.current.release().catch(() => {})
+        wakeLockRef.current.release().catch(() => { })
         wakeLockRef.current = null
       }
     }
@@ -365,7 +365,7 @@ export default function UploadManagerProvider({ children }: { children: React.Re
             precomputedHash,
           })
         })
-        resizeChainRef.current = resizePromise.catch(() => {})
+        resizeChainRef.current = resizePromise.catch(() => { })
         await resizePromise
 
         if (controller.signal.aborted || !prepared) return
@@ -398,12 +398,8 @@ export default function UploadManagerProvider({ children }: { children: React.Re
         await putWithRetry(uploadUrl, readyPhoto.blob, readyPhoto.mimeType, controller.signal)
         if (controller.signal.aborted) return
 
-        // Fire-and-forget stateless face pre-compute (warms Python & caches embeddings in Redis)
-        fetch('/api/feed/precompute-faces', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ mediaId, r2Key, uploadTicket }),
-        }).catch(() => {})
+        // Photos are processed once by the Vercel Queue worker after the post is submitted,
+        // avoiding double CPU work from in-flight precompute races and abandoned drafts.
 
         updateItem(item.clientId, {
           status: 'ready',
@@ -543,7 +539,7 @@ export default function UploadManagerProvider({ children }: { children: React.Re
                 const dupData = (await dupRes.json()) as { existingHashes?: string[] }
                 existingSet = new Set(dupData.existingHashes ?? [])
               }
-            } catch {}
+            } catch { }
           }
 
           const toUpload: Array<{ item: DraftUploadItem; hash: string }> = []
@@ -773,9 +769,8 @@ function FloatingUploadBanner({
 
   return (
     <div
-      className={`fixed bottom-4 left-4 right-4 sm:left-auto sm:right-6 sm:w-96 bg-white/95 backdrop-blur-md border shadow-xl rounded-2xl p-4 z-[90] ${
-        hasPartialFailure ? 'border-amber-300' : 'border-zinc-200'
-      }`}
+      className={`fixed bottom-4 left-4 right-4 sm:left-auto sm:right-6 sm:w-96 bg-white/95 backdrop-blur-md border shadow-xl rounded-2xl p-4 z-[90] ${hasPartialFailure ? 'border-amber-300' : 'border-zinc-200'
+        }`}
     >
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">

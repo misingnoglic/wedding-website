@@ -57,7 +57,7 @@ function pauseOtherVideos(activeEl: EventTarget | null) {
   if (typeof document === 'undefined') return
   document.querySelectorAll('mux-player').forEach((el) => {
     if (el !== activeEl && typeof (el as unknown as HTMLMediaElement).pause === 'function') {
-      ;(el as unknown as HTMLMediaElement).pause()
+      ; (el as unknown as HTMLMediaElement).pause()
     }
   })
 }
@@ -122,7 +122,7 @@ export default function FeedClient({
   const [likeInFlight, setLikeInFlight] = useState<Record<string, boolean>>({})
   const [expandedLikes, setExpandedLikes] = useState<Record<string, boolean>>({})
 
-  // Poll Mux video status every 3s while any visible video is still preparing
+  // Poll Mux video status with gentle backoff while any visible video is still preparing
   const preparingVideoKey = posts
     .flatMap((p) => p.media)
     .filter((m) => m.kind === 'video' && m.muxStatus === 'preparing')
@@ -132,13 +132,38 @@ export default function FeedClient({
   useEffect(() => {
     if (!preparingVideoKey) return
     let cancelled = false
+    let timer: ReturnType<typeof setTimeout> | null = null
+    let attempts = 0
+    const startedAt = Date.now()
+    const MAX_POLL_MS = 5 * 60 * 1000
+
+    function nextDelayMs() {
+      if (attempts <= 3) return 3000
+      if (attempts <= 8) return 5000
+      if (attempts <= 16) return 8000
+      return 12000
+    }
+
+    function scheduleNext() {
+      if (cancelled || Date.now() - startedAt >= MAX_POLL_MS) return
+      timer = setTimeout(checkVideoStatus, nextDelayMs())
+    }
 
     async function checkVideoStatus() {
+      if (cancelled || Date.now() - startedAt >= MAX_POLL_MS) return
+      if (document.visibilityState !== 'visible') {
+        scheduleNext()
+        return
+      }
+      attempts += 1
       try {
         const res = await fetch(
           `/api/feed/video-status?ids=${encodeURIComponent(preparingVideoKey)}`
         )
-        if (!res.ok || cancelled) return
+        if (!res.ok || cancelled) {
+          scheduleNext()
+          return
+        }
         const data = (await res.json()) as {
           videos?: Array<{
             id: string
@@ -155,25 +180,34 @@ export default function FeedClient({
         }
         const byId = new Map((data.videos ?? []).map((v) => [v.id, v]))
         const hasChanges = (data.videos ?? []).some((v) => v.muxStatus !== 'preparing')
-        if (!hasChanges || cancelled) return
-
-        const applyUpdates = (p: FeedPostItem): FeedPostItem => ({
-          ...p,
-          media: p.media.map((m) => {
-            const upd = byId.get(m.id)
-            return upd ? { ...m, ...upd } : m
-          }),
-        })
-        setPosts((prev) => prev.map(applyUpdates))
-        setLightbox((prev) => (prev ? { ...prev, post: applyUpdates(prev.post) } : null))
-      } catch {}
+        if (hasChanges && !cancelled) {
+          const applyUpdates = (p: FeedPostItem): FeedPostItem => ({
+            ...p,
+            media: p.media.map((m) => {
+              const upd = byId.get(m.id)
+              return upd ? { ...m, ...upd } : m
+            }),
+          })
+          setPosts((prev) => prev.map(applyUpdates))
+          setLightbox((prev) => (prev ? { ...prev, post: applyUpdates(prev.post) } : null))
+        }
+      } catch { }
+      scheduleNext()
     }
 
-    const timer = setInterval(checkVideoStatus, 3000)
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible' && !cancelled && Date.now() - startedAt < MAX_POLL_MS) {
+        if (timer) clearTimeout(timer)
+        checkVideoStatus()
+      }
+    }
+
+    document.addEventListener('visibilitychange', onVisibility)
     checkVideoStatus()
     return () => {
       cancelled = true
-      clearInterval(timer)
+      if (timer) clearTimeout(timer)
+      document.removeEventListener('visibilitychange', onVisibility)
     }
   }, [preparingVideoKey])
 
@@ -198,7 +232,7 @@ export default function FeedClient({
         if (!fresh || cancelled) return
         setPosts((prev) => prev.map((p) => (p.id === fresh.id ? fresh : p)))
         setLightbox((prev) => (prev && prev.post.id === fresh.id ? { ...prev, post: fresh } : prev))
-      } catch {}
+      } catch { }
     }
 
     refreshLightboxPost()
@@ -439,9 +473,9 @@ export default function FeedClient({
     const nextLikedBy = activeGuest
       ? nextLiked
         ? [
-            { id: activeGuest.id, name: activeGuest.name },
-            ...prevLikedBy.filter((g) => g.id !== activeGuest.id),
-          ]
+          { id: activeGuest.id, name: activeGuest.name },
+          ...prevLikedBy.filter((g) => g.id !== activeGuest.id),
+        ]
         : prevLikedBy.filter((g) => g.id !== activeGuest.id)
       : prevLikedBy
 
@@ -450,11 +484,11 @@ export default function FeedClient({
       prev.map((p) =>
         p.id === postId
           ? {
-              ...p,
-              likedByMe: nextLiked,
-              likeCount: nextLiked ? prevCount + 1 : Math.max(0, prevCount - 1),
-              likedBy: nextLikedBy,
-            }
+            ...p,
+            likedByMe: nextLiked,
+            likeCount: nextLiked ? prevCount + 1 : Math.max(0, prevCount - 1),
+            likedBy: nextLikedBy,
+          }
           : p
       )
     )
@@ -649,14 +683,14 @@ export default function FeedClient({
       media: p.media.map((m) =>
         m.id === mediaId
           ? {
-              ...m,
-              tags: [
-                ...m.tags.filter(
-                  (t) => t.guestId !== tag.guestId && (!tag.faceId || t.faceId !== tag.faceId)
-                ),
-                tag,
-              ],
-            }
+            ...m,
+            tags: [
+              ...m.tags.filter(
+                (t) => t.guestId !== tag.guestId && (!tag.faceId || t.faceId !== tag.faceId)
+              ),
+              tag,
+            ],
+          }
           : m
       ),
     })
@@ -718,9 +752,8 @@ export default function FeedClient({
             <button
               type="button"
               onClick={() => partyGuests.length > 1 && setShowGuestSwitcher((v) => !v)}
-              className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-white border border-zinc-200 text-sm font-karla text-zinc-700 ${
-                partyGuests.length > 1 ? 'hover:border-sage cursor-pointer' : ''
-              }`}
+              className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-white border border-zinc-200 text-sm font-karla text-zinc-700 ${partyGuests.length > 1 ? 'hover:border-sage cursor-pointer' : ''
+                }`}
             >
               <span className="w-2 h-2 rounded-full bg-sage" />
               Posting as <strong className="text-black">{activeGuest.name}</strong>
@@ -736,9 +769,8 @@ export default function FeedClient({
                   key={g.id}
                   type="button"
                   onClick={() => selectPostingGuest(g.id)}
-                  className={`w-full text-left px-4 py-2 text-sm font-karla hover:bg-zinc-50 cursor-pointer ${
-                    g.id === activeGuest?.id ? 'text-sage font-semibold' : 'text-zinc-700'
-                  }`}
+                  className={`w-full text-left px-4 py-2 text-sm font-karla hover:bg-zinc-50 cursor-pointer ${g.id === activeGuest?.id ? 'text-sage font-semibold' : 'text-zinc-700'
+                    }`}
                 >
                   {g.name}
                 </button>
@@ -751,9 +783,8 @@ export default function FeedClient({
           <button
             type="button"
             onClick={() => setViewMode('feed')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full transition-colors cursor-pointer ${
-              viewMode === 'feed' ? 'bg-black text-white' : 'text-zinc-600 hover:text-black'
-            }`}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full transition-colors cursor-pointer ${viewMode === 'feed' ? 'bg-black text-white' : 'text-zinc-600 hover:text-black'
+              }`}
           >
             <Rows3 className="w-3.5 h-3.5" strokeWidth={1.75} />
             <span>Feed</span>
@@ -761,9 +792,8 @@ export default function FeedClient({
           <button
             type="button"
             onClick={() => setViewMode('grid')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full transition-colors cursor-pointer ${
-              viewMode === 'grid' ? 'bg-black text-white' : 'text-zinc-600 hover:text-black'
-            }`}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full transition-colors cursor-pointer ${viewMode === 'grid' ? 'bg-black text-white' : 'text-zinc-600 hover:text-black'
+              }`}
           >
             <LayoutGrid className="w-3.5 h-3.5" strokeWidth={1.75} />
             <span>Grid</span>
@@ -830,26 +860,26 @@ export default function FeedClient({
                 {draftItems.length === 0
                   ? 'Write a note'
                   : (() => {
-                      const vids = draftItems.filter((i) => i.kind === 'video').length
-                      const pics = draftItems.length - vids
-                      const noun =
-                        vids > 0 && pics === 0
-                          ? vids === 1
-                            ? 'video'
-                            : 'videos'
-                          : pics > 0 && vids === 0
-                            ? pics === 1
-                              ? 'photo'
-                              : 'photos'
-                            : 'items'
-                      const suffix =
-                        uploadingDraftCount > 0
-                          ? ` · ${readyDraftCount} ready, ${uploadingDraftCount} uploading…`
-                          : readyDraftCount > 0
-                            ? ' · ready to post'
-                            : ''
-                      return `${draftItems.length} ${noun}${suffix}`
-                    })()}
+                    const vids = draftItems.filter((i) => i.kind === 'video').length
+                    const pics = draftItems.length - vids
+                    const noun =
+                      vids > 0 && pics === 0
+                        ? vids === 1
+                          ? 'video'
+                          : 'videos'
+                        : pics > 0 && vids === 0
+                          ? pics === 1
+                            ? 'photo'
+                            : 'photos'
+                          : 'items'
+                    const suffix =
+                      uploadingDraftCount > 0
+                        ? ` · ${readyDraftCount} ready, ${uploadingDraftCount} uploading…`
+                        : readyDraftCount > 0
+                          ? ' · ready to post'
+                          : ''
+                    return `${draftItems.length} ${noun}${suffix}`
+                  })()}
               </span>
               <div className="flex items-center gap-3">
                 <button
@@ -890,95 +920,95 @@ export default function FeedClient({
             {/* Live thumbnail preview strip with per-item upload status */}
             {draftItems.length > 0 && (
               <div className="flex gap-2.5 overflow-x-auto pb-1">
-              {draftItems.map((item) => {
-                const isBusy =
-                  item.status === 'queued' ||
-                  item.status === 'preparing' ||
-                  item.status === 'uploading'
-                return (
-                  <div
-                    key={item.clientId}
-                    className="relative w-24 h-24 shrink-0 rounded-xl overflow-hidden bg-zinc-100 border border-zinc-200"
-                    title={item.error ?? item.file.name}
-                  >
-                    {item.kind === 'video' ? (
-                      <video
-                        src={item.previewUrl}
-                        muted
-                        playsInline
-                        preload="metadata"
-                        className="w-full h-full object-cover"
-                      />
-                    ) : (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img
-                        src={item.previewUrl}
-                        alt={item.file.name}
-                        className="w-full h-full object-cover"
-                      />
-                    )}
-
-                    {/* Remove item button */}
-                    <button
-                      type="button"
-                      onClick={() => removeDraftItem(item.clientId)}
-                      disabled={isPublishingDraft}
-                      aria-label={`Remove ${item.file.name}`}
-                      className="absolute top-1 right-1 z-20 w-5 h-5 rounded-full bg-black/70 hover:bg-black text-white flex items-center justify-center cursor-pointer disabled:opacity-40"
+                {draftItems.map((item) => {
+                  const isBusy =
+                    item.status === 'queued' ||
+                    item.status === 'preparing' ||
+                    item.status === 'uploading'
+                  return (
+                    <div
+                      key={item.clientId}
+                      className="relative w-24 h-24 shrink-0 rounded-xl overflow-hidden bg-zinc-100 border border-zinc-200"
+                      title={item.error ?? item.file.name}
                     >
-                      <X className="w-3 h-3" strokeWidth={2.25} />
-                    </button>
+                      {item.kind === 'video' ? (
+                        <video
+                          src={item.previewUrl}
+                          muted
+                          playsInline
+                          preload="metadata"
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={item.previewUrl}
+                          alt={item.file.name}
+                          className="w-full h-full object-cover"
+                        />
+                      )}
 
-                    {/* Video badge */}
-                    {item.kind === 'video' && (
-                      <span className="absolute top-1 left-1 z-10 px-1.5 py-0.5 rounded bg-black/65 text-white text-[9px] font-karla uppercase tracking-wider">
-                        Video
-                      </span>
-                    )}
-
-                    {/* Uploading overlay + progress bar */}
-                    {isBusy && (
-                      <div className="absolute inset-0 bg-black/35 flex flex-col items-center justify-center">
-                        <span className="w-5 h-5 rounded-full border-2 border-white/40 border-t-white animate-spin" />
-                        <div className="absolute bottom-0 inset-x-0 h-1 bg-white/30">
-                          <div
-                            className="h-full bg-white transition-all duration-200"
-                            style={{ width: `${Math.max(10, item.progress)}%` }}
-                          />
-                        </div>
-                      </div>
-                    )}
-
-                    {/* Ready checkmark */}
-                    {item.status === 'ready' && (
-                      <span
-                        aria-label="Uploaded"
-                        className="absolute bottom-1 right-1 w-5 h-5 rounded-full bg-emerald-600 text-white flex items-center justify-center shadow"
+                      {/* Remove item button */}
+                      <button
+                        type="button"
+                        onClick={() => removeDraftItem(item.clientId)}
+                        disabled={isPublishingDraft}
+                        aria-label={`Remove ${item.file.name}`}
+                        className="absolute top-1 right-1 z-20 w-5 h-5 rounded-full bg-black/70 hover:bg-black text-white flex items-center justify-center cursor-pointer disabled:opacity-40"
                       >
-                        <Check className="w-3 h-3" strokeWidth={2.5} />
-                      </span>
-                    )}
+                        <X className="w-3 h-3" strokeWidth={2.25} />
+                      </button>
 
-                    {/* Duplicate badge */}
-                    {item.status === 'duplicate' && (
-                      <div className="absolute inset-0 bg-black/55 flex items-center justify-center px-1 text-center">
-                        <span className="text-[10px] font-karla text-white font-medium">
-                          Already posted
+                      {/* Video badge */}
+                      {item.kind === 'video' && (
+                        <span className="absolute top-1 left-1 z-10 px-1.5 py-0.5 rounded bg-black/65 text-white text-[9px] font-karla uppercase tracking-wider">
+                          Video
                         </span>
-                      </div>
-                    )}
+                      )}
 
-                    {/* Error badge */}
-                    {item.status === 'error' && (
-                      <div className="absolute inset-0 bg-red-900/65 flex items-center justify-center px-1 text-center">
-                        <span className="text-[10px] font-karla text-white font-medium">
-                          Failed
+                      {/* Uploading overlay + progress bar */}
+                      {isBusy && (
+                        <div className="absolute inset-0 bg-black/35 flex flex-col items-center justify-center">
+                          <span className="w-5 h-5 rounded-full border-2 border-white/40 border-t-white animate-spin" />
+                          <div className="absolute bottom-0 inset-x-0 h-1 bg-white/30">
+                            <div
+                              className="h-full bg-white transition-all duration-200"
+                              style={{ width: `${Math.max(10, item.progress)}%` }}
+                            />
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Ready checkmark */}
+                      {item.status === 'ready' && (
+                        <span
+                          aria-label="Uploaded"
+                          className="absolute bottom-1 right-1 w-5 h-5 rounded-full bg-emerald-600 text-white flex items-center justify-center shadow"
+                        >
+                          <Check className="w-3 h-3" strokeWidth={2.5} />
                         </span>
-                      </div>
-                    )}
-                  </div>
-                )
-              })}
+                      )}
+
+                      {/* Duplicate badge */}
+                      {item.status === 'duplicate' && (
+                        <div className="absolute inset-0 bg-black/55 flex items-center justify-center px-1 text-center">
+                          <span className="text-[10px] font-karla text-white font-medium">
+                            Already posted
+                          </span>
+                        </div>
+                      )}
+
+                      {/* Error badge */}
+                      {item.status === 'error' && (
+                        <div className="absolute inset-0 bg-red-900/65 flex items-center justify-center px-1 text-center">
+                          <span className="text-[10px] font-karla text-white font-medium">
+                            Failed
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  )
+                })}
               </div>
             )}
 
@@ -1075,26 +1105,26 @@ export default function FeedClient({
                     ? 'Finishing uploads…'
                     : 'Posting…'
                   : (() => {
-                      const postable = draftItems.filter(
-                        (i) => i.status !== 'duplicate' && i.status !== 'error'
-                      )
-                      const count = postable.length || draftItems.length
-                      const vids = postable.filter((i) => i.kind === 'video').length
-                      const pics = postable.length - vids
-                      const noun =
-                        vids > 0 && pics === 0
+                    const postable = draftItems.filter(
+                      (i) => i.status !== 'duplicate' && i.status !== 'error'
+                    )
+                    const count = postable.length || draftItems.length
+                    const vids = postable.filter((i) => i.kind === 'video').length
+                    const pics = postable.length - vids
+                    const noun =
+                      vids > 0 && pics === 0
+                        ? count === 1
+                          ? 'video'
+                          : 'videos'
+                        : pics > 0 && vids === 0
                           ? count === 1
-                            ? 'video'
-                            : 'videos'
-                          : pics > 0 && vids === 0
-                            ? count === 1
-                              ? 'photo'
-                              : 'photos'
-                            : 'items'
-                      return uploadingDraftCount > 0
-                        ? `Post ${count} ${noun} (${uploadingDraftCount} uploading…)`
-                        : `Post ${count} ${noun}`
-                    })()}
+                            ? 'photo'
+                            : 'photos'
+                          : 'items'
+                    return uploadingDraftCount > 0
+                      ? `Post ${count} ${noun} (${uploadingDraftCount} uploading…)`
+                      : `Post ${count} ${noun}`
+                  })()}
             </button>
           </div>
         )}
@@ -1310,11 +1340,10 @@ export default function FeedClient({
                         return (
                           <div
                             key={m.id}
-                            className={`relative overflow-hidden bg-black ${
-                              post.media.length === 1
+                            className={`relative overflow-hidden bg-black ${post.media.length === 1
                                 ? 'w-full max-h-[34rem] flex items-center justify-center'
                                 : 'aspect-square flex items-center justify-center'
-                            }`}
+                              }`}
                           >
                             <MuxPlayer
                               {...MUX_PLAYER_BRAND_PROPS}
@@ -1322,9 +1351,9 @@ export default function FeedClient({
                               tokens={
                                 m.muxPlaybackToken
                                   ? {
-                                      playback: m.muxPlaybackToken,
-                                      ...(m.muxThumbToken ? { thumbnail: m.muxThumbToken } : {}),
-                                    }
+                                    playback: m.muxPlaybackToken,
+                                    ...(m.muxThumbToken ? { thumbnail: m.muxThumbToken } : {}),
+                                  }
                                   : undefined
                               }
                               poster={m.thumbUrl ?? undefined}
@@ -1334,18 +1363,18 @@ export default function FeedClient({
                               style={
                                 post.media.length === 1
                                   ? {
-                                      ...MUX_PLAYER_CLEAN_STYLE,
-                                      width: '100%',
-                                      height: isPortrait ? 'min(75vh, 34rem)' : 'auto',
-                                      maxHeight: '34rem',
-                                      '--media-object-fit': 'contain',
-                                    }
+                                    ...MUX_PLAYER_CLEAN_STYLE,
+                                    width: '100%',
+                                    height: isPortrait ? 'min(75vh, 34rem)' : 'auto',
+                                    maxHeight: '34rem',
+                                    '--media-object-fit': 'contain',
+                                  }
                                   : {
-                                      ...MUX_PLAYER_CLEAN_STYLE,
-                                      width: '100%',
-                                      height: '100%',
-                                      '--media-object-fit': 'cover',
-                                    }
+                                    ...MUX_PLAYER_CLEAN_STYLE,
+                                    width: '100%',
+                                    height: '100%',
+                                    '--media-object-fit': 'cover',
+                                  }
                               }
                             />
                             <button
@@ -1372,9 +1401,8 @@ export default function FeedClient({
                           key={m.id}
                           type="button"
                           onClick={() => setLightbox({ post, mediaIndex: idx })}
-                          className={`relative overflow-hidden bg-zinc-900 text-zinc-200 cursor-pointer flex flex-col items-center justify-center gap-2.5 px-4 text-center ${
-                            post.media.length === 1 ? 'w-full h-72' : 'aspect-square'
-                          }`}
+                          className={`relative overflow-hidden bg-zinc-900 text-zinc-200 cursor-pointer flex flex-col items-center justify-center gap-2.5 px-4 text-center ${post.media.length === 1 ? 'w-full h-72' : 'aspect-square'
+                            }`}
                         >
                           {m.muxStatus === 'errored' ? (
                             <span className="text-xs font-karla text-zinc-300">
@@ -1402,9 +1430,8 @@ export default function FeedClient({
                         key={m.id}
                         type="button"
                         onClick={() => setLightbox({ post, mediaIndex: idx })}
-                        className={`relative overflow-hidden bg-zinc-100 cursor-pointer ${
-                          post.media.length === 1 ? 'max-h-[34rem] flex items-center justify-center' : 'aspect-square'
-                        }`}
+                        className={`relative overflow-hidden bg-zinc-100 cursor-pointer ${post.media.length === 1 ? 'max-h-[34rem] flex items-center justify-center' : 'aspect-square'
+                          }`}
                       >
                         {src ? (
                           // eslint-disable-next-line @next/next/no-img-element
@@ -1483,9 +1510,8 @@ export default function FeedClient({
               {editingPostId !== post.id && post.media.length === 0 && post.caption && (
                 <div className="px-5 pb-2 pt-0.5">
                   <p
-                    className={`font-karla text-zinc-900 whitespace-pre-wrap leading-relaxed ${
-                      post.caption.length <= 180 ? 'text-base sm:text-lg' : 'text-[15px]'
-                    }`}
+                    className={`font-karla text-zinc-900 whitespace-pre-wrap leading-relaxed ${post.caption.length <= 180 ? 'text-base sm:text-lg' : 'text-[15px]'
+                      }`}
                   >
                     {post.caption}
                   </p>
@@ -1526,9 +1552,8 @@ export default function FeedClient({
                     type="button"
                     onClick={() => handleToggleLike(post.id)}
                     aria-label={post.likedByMe ? 'Unlike post' : 'Like post'}
-                    className={`inline-flex items-center gap-1.5 text-sm font-karla transition-colors cursor-pointer ${
-                      post.likedByMe ? 'text-rose-600 font-medium' : 'text-zinc-500 hover:text-black'
-                    }`}
+                    className={`inline-flex items-center gap-1.5 text-sm font-karla transition-colors cursor-pointer ${post.likedByMe ? 'text-rose-600 font-medium' : 'text-zinc-500 hover:text-black'
+                      }`}
                   >
                     <Heart
                       className="w-4 h-4"

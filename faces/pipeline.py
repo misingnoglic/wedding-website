@@ -50,25 +50,49 @@ DETECT_SCALES = (1920, 640)  # 1920 catches distant/crowd faces; 640 catches clo
 MIN_DET_SCORE = 0.75
 GROUPING_LOCK_KEY = 4242001  # Transaction-scoped advisory lock key
 
-_t0 = time.perf_counter()
-detector = cv2.FaceDetectorYN.create(
-    str(HERE / "models/face_detection_yunet_2023mar.onnx"),
-    "",
-    (320, 320),
-    MIN_DET_SCORE,
-    0.3,
-    5000,
-)
-_opts = ort.SessionOptions()
-_opts.intra_op_num_threads = 1  # one vCPU per concurrent photo
-aura = ort.InferenceSession(
-    str(HERE / "models/glintr100_static_qop.onnx"),
-    _opts,
-    providers=["CPUExecutionProvider"],
-)
-aura_input = aura.get_inputs()[0].name
+_MODEL_INIT_LOCK = threading.Lock()
+_detector: cv2.FaceDetectorYN | None = None
+_aura: ort.InferenceSession | None = None
+_aura_input: str | None = None
 DETECT_LOCK = threading.Lock()
-MODEL_LOAD_S = time.perf_counter() - _t0
+MODEL_LOAD_S: float = 0.0
+
+
+def _get_detector() -> cv2.FaceDetectorYN:
+    global _detector, MODEL_LOAD_S
+    if _detector is None:
+        with _MODEL_INIT_LOCK:
+            if _detector is None:
+                t0 = time.perf_counter()
+                _detector = cv2.FaceDetectorYN.create(
+                    str(HERE / "models/face_detection_yunet_2023mar.onnx"),
+                    "",
+                    (320, 320),
+                    MIN_DET_SCORE,
+                    0.3,
+                    5000,
+                )
+                MODEL_LOAD_S += time.perf_counter() - t0
+    return _detector
+
+
+def _get_aura() -> tuple[ort.InferenceSession, str]:
+    global _aura, _aura_input, MODEL_LOAD_S
+    if _aura is None or _aura_input is None:
+        with _MODEL_INIT_LOCK:
+            if _aura is None or _aura_input is None:
+                t0 = time.perf_counter()
+                opts = ort.SessionOptions()
+                opts.intra_op_num_threads = 1  # one vCPU per concurrent photo
+                sess = ort.InferenceSession(
+                    str(HERE / "models/glintr100_static_qop.onnx"),
+                    opts,
+                    providers=["CPUExecutionProvider"],
+                )
+                _aura_input = sess.get_inputs()[0].name
+                _aura = sess
+                MODEL_LOAD_S += time.perf_counter() - t0
+    return _aura, _aura_input
 
 
 def _s3():
@@ -110,8 +134,8 @@ def _jpeg_bytes(img: Image.Image, max_side: int | None, quality: int = 85) -> by
     if max_side is not None:
         im.thumbnail((max_side, max_side), Image.LANCZOS)
     buf = io.BytesIO()
-    # Saving without exif= strips GPS and camera metadata automatically
-    im.save(buf, "JPEG", quality=quality, optimize=True)
+    # Saving without exif= strips GPS and camera metadata automatically; skip optimize=True to save CPU
+    im.save(buf, "JPEG", quality=quality)
     return buf.getvalue()
 
 
@@ -129,11 +153,13 @@ def _parse_exif_taken_at(raw_bytes: bytes) -> dt.datetime | None:
 
 
 def _embed_tta_with_norm(crop_bgr: np.ndarray) -> tuple[np.ndarray, float]:
+    aura_sess, aura_input_name = _get_aura()
+
     def _run_raw(img_bgr: np.ndarray) -> np.ndarray:
         blob = (
             (cv2.cvtColor(img_bgr, cv2.COLOR_BGR2RGB).astype(np.float32) - 127.5) / 127.5
         ).transpose(2, 0, 1)[None]
-        return np.asarray(aura.run(None, {aura_input: blob})[0], dtype=np.float32).flatten()
+        return np.asarray(aura_sess.run(None, {aura_input_name: blob})[0], dtype=np.float32).flatten()
 
     raw_orig = _run_raw(crop_bgr)
     raw_flip = _run_raw(cv2.flip(crop_bgr, 1))
@@ -329,9 +355,10 @@ def _detect_faces_multiscale(
             else full_bgr
         )
         # Hold DETECT_LOCK per pass for OpenCV 4.x FaceDetectorYN thread safety
+        det = _get_detector()
         with DETECT_LOCK:
-            detector.setInputSize((tw, th))
-            _, dets = detector.detect(resized)
+            det.setInputSize((tw, th))
+            _, dets = det.detect(resized)
         if dets is None:
             continue
         for f in dets:

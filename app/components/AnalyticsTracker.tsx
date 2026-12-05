@@ -9,7 +9,8 @@ import { usePathname, useSearchParams } from 'next/navigation'
 const VISITOR_COOKIE = 'wv_id'
 const SESSION_KEY = 'wv_session'
 const SESSION_IDLE_MS = 30 * 60 * 1000
-const HEARTBEAT_MS = 30 * 1000
+const HEARTBEAT_MS = 120 * 1000
+const FLUSH_DEBOUNCE_MS = 5000
 const ENDPOINT = '/api/t'
 
 type Payload = Record<string, unknown>
@@ -28,13 +29,13 @@ function getVisitorId() {
   let id = readCookie(VISITOR_COOKIE)
   try {
     id = id || localStorage.getItem(VISITOR_COOKIE)
-  } catch {}
+  } catch { }
   id = id || randomId()
   const secure = location.protocol === 'https:' ? '; secure' : ''
   document.cookie = `${VISITOR_COOKIE}=${id}; max-age=${60 * 60 * 24 * 730}; path=/; samesite=lax${secure}`
   try {
     localStorage.setItem(VISITOR_COOKIE, id)
-  } catch {}
+  } catch { }
   return id
 }
 
@@ -87,9 +88,9 @@ function send(beacon: boolean) {
     if (beacon && navigator.sendBeacon) {
       navigator.sendBeacon(ENDPOINT, new Blob([body], { type: 'text/plain' }))
     } else {
-      fetch(ENDPOINT, { method: 'POST', body, keepalive: true, headers: { 'Content-Type': 'text/plain' } }).catch(() => {})
+      fetch(ENDPOINT, { method: 'POST', body, keepalive: true, headers: { 'Content-Type': 'text/plain' } }).catch(() => { })
     }
-  } catch {}
+  } catch { }
 }
 
 function enqueue(event: Payload, immediate = false) {
@@ -101,7 +102,7 @@ function enqueue(event: Payload, immediate = false) {
   flushTimer ??= setTimeout(() => {
     flushTimer = null
     send(false)
-  }, 1000)
+  }, FLUSH_DEBOUNCE_MS)
 }
 
 function measureScroll() {

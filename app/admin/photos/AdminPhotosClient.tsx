@@ -113,17 +113,19 @@ export default function AdminPhotosClient({ canEdit = true }: { canEdit?: boolea
     }
   }, [])
 
-  // Auto-poll every 2.5s while any photo is processing or any seed photo is waiting/processing
+  // Auto-poll every 5s while visible and any photo is processing or any seed photo is waiting/processing
   const hasActiveJobs = Boolean(
     data &&
-      (data.counts.processing > 0 ||
-        data.seedPhotos.some((s) => s.faceStatus === 'waiting' || s.faceStatus === 'processing'))
+    (data.counts.processing > 0 ||
+      data.seedPhotos.some((s) => s.faceStatus === 'waiting' || s.faceStatus === 'processing'))
   )
   useEffect(() => {
     if (!hasActiveJobs) return
     const timer = setInterval(() => {
-      refresh()
-    }, 2500)
+      if (document.visibilityState === 'visible') {
+        refresh()
+      }
+    }, 5000)
     return () => clearInterval(timer)
   }, [hasActiveJobs, refresh])
 
@@ -282,9 +284,8 @@ export default function AdminPhotosClient({ canEdit = true }: { canEdit?: boolea
               key={id}
               type="button"
               onClick={() => setTab(id)}
-              className={`px-3.5 py-1.5 rounded-full text-sm font-karla cursor-pointer transition-colors ${
-                tab === id ? 'bg-black text-white' : 'bg-white border border-zinc-200 text-zinc-700 hover:border-sage'
-              }`}
+              className={`px-3.5 py-1.5 rounded-full text-sm font-karla cursor-pointer transition-colors ${tab === id ? 'bg-black text-white' : 'bg-white border border-zinc-200 text-zinc-700 hover:border-sage'
+                }`}
             >
               {label}
             </button>
@@ -493,8 +494,8 @@ export default function AdminPhotosClient({ canEdit = true }: { canEdit?: boolea
                           const query = (seedSearchByFace[face.id] ?? '').toLowerCase().trim()
                           const matches = query
                             ? data.guests
-                                .filter((g) => g.name.toLowerCase().includes(query))
-                                .slice(0, 5)
+                              .filter((g) => g.name.toLowerCase().includes(query))
+                              .slice(0, 5)
                             : []
 
                           return (
@@ -758,9 +759,8 @@ function StatCard({
     <div className="bg-white rounded-xl border border-zinc-200 p-4">
       <p className="text-xs font-karla uppercase tracking-wider text-zinc-500">{label}</p>
       <p
-        className={`text-2xl font-sans mt-1 ${
-          danger ? 'text-red-600' : accent ? 'text-sage' : 'text-black'
-        }`}
+        className={`text-2xl font-sans mt-1 ${danger ? 'text-red-600' : accent ? 'text-sage' : 'text-black'
+          }`}
       >
         {value}
       </p>

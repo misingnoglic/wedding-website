@@ -48,26 +48,62 @@ export default function WhosInThisPanel({
     let timer: ReturnType<typeof setTimeout> | null = null
     let attempts = 0
     const isBatch = mediaIdsKey.length > 0
+    const startedAt = Date.now()
+    const MAX_POLL_MS = 3 * 60 * 1000
+
+    function nextDelayMs() {
+      if (attempts <= 3) return 2000
+      if (attempts <= 8) return 3500
+      if (attempts <= 16) return 6000
+      return 10000
+    }
+
+    function scheduleNext() {
+      if (cancelled || !isBatch || Date.now() - startedAt >= MAX_POLL_MS) return
+      timer = setTimeout(poll, nextDelayMs())
+    }
 
     async function poll() {
+      if (cancelled || (isBatch && Date.now() - startedAt >= MAX_POLL_MS)) return
+      if (isBatch && document.visibilityState !== 'visible') {
+        scheduleNext()
+        return
+      }
       attempts++
       const url = isBatch
         ? `/api/feed/upload-summary?mediaIds=${encodeURIComponent(mediaIdsKey)}`
         : '/api/feed/upload-summary?mine=1&limit=2'
-      const res = await fetch(url, { cache: 'no-store' })
-      if (!cancelled && res.ok) {
-        const data = (await res.json()) as UploadSummaryResponse
-        setSummary(data)
-        if (isBatch && !data.done) {
-          timer = setTimeout(poll, attempts <= 8 ? 900 : 2500)
+      try {
+        const res = await fetch(url, { cache: 'no-store' })
+        if (!cancelled && res.ok) {
+          const data = (await res.json()) as UploadSummaryResponse
+          setSummary(data)
+          if (isBatch && !data.done) {
+            scheduleNext()
+          }
+          return
         }
+      } catch { }
+      scheduleNext()
+    }
+
+    const onVisibility = () => {
+      if (isBatch && document.visibilityState === 'visible' && !cancelled && Date.now() - startedAt < MAX_POLL_MS) {
+        if (timer) clearTimeout(timer)
+        poll()
       }
     }
 
+    if (isBatch) {
+      document.addEventListener('visibilitychange', onVisibility)
+    }
     poll()
     return () => {
       cancelled = true
       if (timer) clearTimeout(timer)
+      if (isBatch) {
+        document.removeEventListener('visibilitychange', onVisibility)
+      }
     }
   }, [mediaIdsKey])
 
@@ -99,6 +135,15 @@ export default function WhosInThisPanel({
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ faceId: q.faceId }),
     })
+  }
+
+  async function handleSkip(q: QuestionItem) {
+    setAnsweredFaceIds((prev) => new Set(prev).add(q.faceId))
+    await fetch('/api/feed/faces/skip', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ faceId: q.faceId }),
+    }).catch(() => {})
   }
 
   if (!summary || !summary.done) {
@@ -205,7 +250,7 @@ export default function WhosInThisPanel({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setAnsweredFaceIds((prev) => new Set(prev).add(q.faceId))}
+                  onClick={() => handleSkip(q)}
                   className="text-xs font-karla text-zinc-400 hover:text-black cursor-pointer"
                 >
                   Skip
