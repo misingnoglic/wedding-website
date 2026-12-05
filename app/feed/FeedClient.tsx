@@ -8,6 +8,7 @@ import {
   Check,
   ChevronDown,
   Heart,
+  ImagePlus,
   LayoutGrid,
   MessageCircle,
   Pencil,
@@ -95,6 +96,7 @@ export default function FeedClient({
   const [submittingText, setSubmittingText] = useState(false)
   const [textError, setTextError] = useState<string | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const cameraInputRef = useRef<HTMLInputElement>(null)
 
   // Lightbox state
   const [lightbox, setLightbox] = useState<{ post: FeedPostItem; mediaIndex: number } | null>(null)
@@ -779,17 +781,34 @@ export default function FeedClient({
           onChange={handleFileChange}
           className="hidden"
         />
+        <input
+          ref={cameraInputRef}
+          type="file"
+          accept="image/*"
+          capture="environment"
+          onChange={handleFileChange}
+          className="hidden"
+        />
 
         {draftItems.length === 0 && !textComposerOpen ? (
-          <div className="flex items-stretch gap-2.5">
+          <div className="grid grid-cols-2 gap-2.5 sm:flex sm:items-stretch">
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
               disabled={isPublishingDraft}
-              className="flex-1 inline-flex items-center justify-center gap-2 py-3.5 px-5 bg-black text-white rounded-xl font-karla text-sm font-medium hover:bg-zinc-800 transition-colors cursor-pointer disabled:opacity-50 shadow-sm"
+              className="col-span-2 sm:flex-1 inline-flex items-center justify-center gap-2 py-3.5 px-5 bg-black text-white rounded-xl font-karla text-sm font-medium hover:bg-zinc-800 transition-colors cursor-pointer disabled:opacity-50 shadow-sm"
             >
-              <Camera className="w-4 h-4" strokeWidth={1.75} />
+              <ImagePlus className="w-4 h-4" strokeWidth={1.75} />
               <span>Share photos &amp; videos</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => cameraInputRef.current?.click()}
+              disabled={isPublishingDraft}
+              className="inline-flex items-center justify-center gap-1.5 py-3.5 px-4 sm:px-5 bg-white/95 text-black border border-zinc-200 hover:border-sage rounded-xl font-karla text-sm font-medium transition-colors cursor-pointer disabled:opacity-50 shadow-sm shrink-0"
+            >
+              <Camera className="w-4 h-4 text-zinc-600" strokeWidth={1.75} />
+              <span>Take photo</span>
             </button>
             <button
               type="button"
@@ -806,7 +825,7 @@ export default function FeedClient({
           </div>
         ) : (
           <div className="bg-white/90 backdrop-blur-md rounded-2xl p-5 md:p-6 border border-zinc-200/80 shadow-sm space-y-4">
-            <div className="flex items-center justify-between text-sm font-karla">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-sm font-karla">
               <span className="text-black font-medium">
                 {draftItems.length === 0
                   ? 'Write a note'
@@ -833,6 +852,15 @@ export default function FeedClient({
                     })()}
               </span>
               <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => cameraInputRef.current?.click()}
+                  disabled={isPublishingDraft || submittingText || draftItems.length >= 50}
+                  className="inline-flex items-center gap-1 text-xs text-sage font-medium hover:underline cursor-pointer disabled:opacity-50"
+                >
+                  <Camera className="w-3.5 h-3.5" strokeWidth={1.75} />
+                  <span>Take photo</span>
+                </button>
                 <button
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
