@@ -3,6 +3,7 @@
 import Link from 'next/link'
 import { useState } from 'react'
 import { AdminStats, FlatGuest, FamilyWithGuests } from '../types'
+import { ADMIN_ROLE_LABELS, type AdminRole, isFullAdmin } from '@/lib/adminRole'
 import PushNotificationManager from './PushNotificationManager'
 import { clearRedisCache } from '@/app/actions/admin'
 
@@ -10,7 +11,7 @@ interface AdminHeaderProps {
   currentAdmin: {
     id: string
     name: string
-    isAdmin: boolean
+    adminRole: AdminRole
   }
   stats: AdminStats
   initialFamilies: FamilyWithGuests[]
@@ -27,6 +28,7 @@ export default function AdminHeader({
 }: AdminHeaderProps) {
   const [isMenuOpen, setIsMenuOpen] = useState(false)
   const [isClearing, setIsClearing] = useState(false)
+  const canEdit = isFullAdmin(currentAdmin.adminRole)
 
   const handleClearCache = async () => {
     setIsClearing(true)
@@ -91,7 +93,7 @@ export default function AdminHeader({
         `"${(g.email || '').replace(/"/g, '""')}"`,
         `"${(g.phoneNumber || '').replace(/"/g, '""')}"`,
         `"${(g.songRequests || '').replace(/"/g, '""')}"`,
-        `"${family?.isAdmin ? 'Yes' : 'No'}"`,
+        `"${family ? ADMIN_ROLE_LABELS[family.adminRole] : 'None'}"`,
         `"${new Date(g.updatedAt).toLocaleDateString()}"`,
       ]
     })
@@ -116,7 +118,7 @@ export default function AdminHeader({
             Live Feed Active
           </span>
           <span className="text-[10px] uppercase tracking-widest text-zinc-500 font-bold font-sans px-2 py-1 bg-white/50 rounded-full border border-zinc-200">
-            Admin: {currentAdmin.name}
+            {canEdit ? 'Admin' : 'Read-Only Admin'}: {currentAdmin.name}
           </span>
         </div>
         <h1 className="text-3xl md:text-5xl font-sans text-zinc-900 tracking-tight font-light">RSVP Master Dashboard</h1>
@@ -137,16 +139,18 @@ export default function AdminHeader({
           Export CSV
         </button>
 
-        <button
-          type="button"
-          onClick={onOpenAddFamily}
-          className="flex-1 lg:flex-none inline-flex items-center justify-center gap-2 px-4 py-3 bg-black text-white rounded-2xl font-sans tracking-wide uppercase text-xs hover:bg-zinc-800 hover:shadow-lg hover:shadow-black/20 transition-all shadow-md cursor-pointer"
-        >
-          <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
-          </svg>
-          Add Family
-        </button>
+        {canEdit && (
+          <button
+            type="button"
+            onClick={onOpenAddFamily}
+            className="flex-1 lg:flex-none inline-flex items-center justify-center gap-2 px-4 py-3 bg-black text-white rounded-2xl font-sans tracking-wide uppercase text-xs hover:bg-zinc-800 hover:shadow-lg hover:shadow-black/20 transition-all shadow-md cursor-pointer"
+          >
+            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
+            </svg>
+            Add Family
+          </button>
+        )}
 
         <div className="relative">
           <button
@@ -178,17 +182,19 @@ export default function AdminHeader({
                   </svg>
                   Print Report
                 </button>
-                <button
-                  type="button"
-                  onClick={handleClearCache}
-                  disabled={isClearing}
-                  className="w-full text-left px-4 py-3 text-sm font-sans text-red-600 hover:bg-red-50 flex items-center gap-3 transition-colors disabled:opacity-50"
-                >
-                  <svg className="w-4 h-4 text-red-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
-                  </svg>
-                  {isClearing ? 'Clearing...' : 'Clear Redis Cache'}
-                </button>
+                {canEdit && (
+                  <button
+                    type="button"
+                    onClick={handleClearCache}
+                    disabled={isClearing}
+                    className="w-full text-left px-4 py-3 text-sm font-sans text-red-600 hover:bg-red-50 flex items-center gap-3 transition-colors disabled:opacity-50"
+                  >
+                    <svg className="w-4 h-4 text-red-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+                    </svg>
+                    {isClearing ? 'Clearing...' : 'Clear Redis Cache'}
+                  </button>
+                )}
                 <div className="h-px bg-zinc-100 my-1" />
                 <Link
                   href="/account"

@@ -5,12 +5,14 @@ import { PhoneProblemBadge } from '../messages/ui'
 
 interface GuestsTabProps {
   guests: FlatGuest[]
+  canEdit: boolean
   onOpenEditGuest: (guest: FlatGuest) => void
   onOpenDeleteGuest: (guest: FlatGuest) => void
 }
 
 export default function GuestsTab({
   guests,
+  canEdit,
   onOpenEditGuest,
   onOpenDeleteGuest,
 }: GuestsTabProps) {
@@ -35,7 +37,7 @@ export default function GuestsTab({
               <th className="py-3.5 px-4 font-semibold">Rehearsal (Dec 10)</th>
               <th className="py-3.5 px-4 font-semibold">Dietary</th>
               <th className="py-3.5 px-4 font-semibold">Hotel & Flights</th>
-              <th className="py-3.5 px-4 font-semibold text-right">Actions</th>
+              {canEdit && <th className="py-3.5 px-4 font-semibold text-right">Actions</th>}
             </tr>
           </thead>
           <tbody className="divide-y divide-zinc-100">
@@ -125,25 +127,27 @@ export default function GuestsTab({
                     <span className="text-zinc-300">—</span>
                   )}
                 </td>
-                <td className="py-3 px-4 text-right">
-                  <div className="inline-flex items-center gap-1">
-                    <button
-                      type="button"
-                      onClick={() => onOpenEditGuest(g)}
-                      className="px-2.5 py-1 bg-zinc-100 hover:bg-zinc-200 text-zinc-700 rounded-md transition-colors cursor-pointer"
-                    >
-                      Edit RSVP
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onOpenDeleteGuest(g)}
-                      className="p-1 text-zinc-300 hover:text-red-600 rounded cursor-pointer"
-                      title="Remove guest"
-                    >
-                      ✕
-                    </button>
-                  </div>
-                </td>
+                {canEdit && (
+                  <td className="py-3 px-4 text-right">
+                    <div className="inline-flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => onOpenEditGuest(g)}
+                        className="px-2.5 py-1 bg-zinc-100 hover:bg-zinc-200 text-zinc-700 rounded-md transition-colors cursor-pointer"
+                      >
+                        Edit RSVP
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onOpenDeleteGuest(g)}
+                        className="p-1 text-zinc-300 hover:text-red-600 rounded cursor-pointer"
+                        title="Remove guest"
+                      >
+                        ✕
+                      </button>
+                    </div>
+                  </td>
+                )}
               </tr>
             ))}
           </tbody>

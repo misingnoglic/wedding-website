@@ -8,6 +8,7 @@ import { PhoneProblemBadge } from '../messages/ui'
 
 interface FamiliesTabProps {
   families: FamilyWithGuests[]
+  canEdit: boolean
   expandedFamilies: Set<string>
   toggleFamilyExpanded: (id: string) => void
   onOpenEditFamily: (family: FamilyWithGuests) => void
@@ -23,6 +24,7 @@ interface FamiliesTabProps {
 
 export default function FamiliesTab({
   families,
+  canEdit,
   expandedFamilies,
   toggleFamilyExpanded,
   onOpenEditFamily,
@@ -93,9 +95,14 @@ export default function FamiliesTab({
                 <div>
                   <div className="flex flex-wrap items-center gap-2">
                     <h3 className="text-xl font-sans text-black tracking-tight">{family.name}</h3>
-                    {family.isAdmin && (
+                    {family.adminRole === 'FULL' && (
                       <span className="px-2 py-0.5 rounded-full text-[10px] uppercase tracking-wider font-sans font-semibold bg-emerald-100 text-emerald-800">
                         Admin
+                      </span>
+                    )}
+                    {family.adminRole === 'READ_ONLY' && (
+                      <span className="px-2 py-0.5 rounded-full text-[10px] uppercase tracking-wider font-sans font-semibold bg-amber-100 text-amber-800">
+                        Read-Only Admin
                       </span>
                     )}
                     {family.isRehearsalDinnerInvited && (
@@ -122,9 +129,13 @@ export default function FamiliesTab({
                   <div className="flex flex-wrap items-center gap-3 text-xs font-karla text-zinc-500 mt-1">
                     <span>
                       Access Code:{' '}
-                      <code className="bg-zinc-100 px-1.5 py-0.5 rounded font-mono text-zinc-800 font-semibold">
-                        {family.password}
-                      </code>
+                      {family.password ? (
+                        <code className="bg-zinc-100 px-1.5 py-0.5 rounded font-mono text-zinc-800 font-semibold">
+                          {family.password}
+                        </code>
+                      ) : (
+                        <span className="italic text-zinc-400">Hidden</span>
+                      )}
                     </span>
                     <span>•</span>
                     <span>{family.guests.length} guest{family.guests.length !== 1 ? 's' : ''}</span>
@@ -156,48 +167,52 @@ export default function FamiliesTab({
                   )}
                 </div>
 
-                {/* Impersonate / View RSVP */}
-                <button
-                  type="button"
-                  disabled={isPending}
-                  onClick={() => {
-                    startTransition(async () => {
-                      const res = await impersonateFamilyAdmin(family.id)
-                      if (res?.error) setActionFeedback({ error: res.error })
-                    })
-                  }}
-                  className="p-2 text-zinc-500 hover:text-black hover:bg-zinc-100 rounded-lg transition-colors text-xs font-karla flex items-center gap-1 cursor-pointer"
-                  title="Preview RSVP form as this family"
-                >
-                  <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      strokeWidth={2}
-                      d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"
-                    />
-                    <path
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      strokeWidth={2}
-                      d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"
-                    />
-                  </svg>
-                  <span>View RSVP</span>
-                </button>
+                {canEdit && (
+                  <>
+                    {/* Impersonate / View RSVP */}
+                    <button
+                      type="button"
+                      disabled={isPending}
+                      onClick={() => {
+                        startTransition(async () => {
+                          const res = await impersonateFamilyAdmin(family.id)
+                          if (res?.error) setActionFeedback({ error: res.error })
+                        })
+                      }}
+                      className="p-2 text-zinc-500 hover:text-black hover:bg-zinc-100 rounded-lg transition-colors text-xs font-karla flex items-center gap-1 cursor-pointer"
+                      title="Preview RSVP form as this family"
+                    >
+                      <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          strokeWidth={2}
+                          d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"
+                        />
+                        <path
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          strokeWidth={2}
+                          d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"
+                        />
+                      </svg>
+                      <span>View RSVP</span>
+                    </button>
 
-                {/* Text family in Messages */}
-                <button
-                  type="button"
-                  onClick={() => onTextFamily(family)}
-                  className="p-2 text-zinc-500 hover:text-black hover:bg-zinc-100 rounded-lg transition-colors text-xs font-karla flex items-center gap-1 cursor-pointer"
-                  title="Text everyone in this family"
-                >
-                  <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z" />
-                  </svg>
-                  <span>Text family</span>
-                </button>
+                    {/* Text family in Messages */}
+                    <button
+                      type="button"
+                      onClick={() => onTextFamily(family)}
+                      className="p-2 text-zinc-500 hover:text-black hover:bg-zinc-100 rounded-lg transition-colors text-xs font-karla flex items-center gap-1 cursor-pointer"
+                      title="Text everyone in this family"
+                    >
+                      <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z" />
+                      </svg>
+                      <span>Text family</span>
+                    </button>
+                  </>
+                )}
 
                 {/* What this family has looked at on the site */}
                 <Link
@@ -212,64 +227,70 @@ export default function FamiliesTab({
                 </Link>
 
                 {/* Copy SMS Invite */}
-                <button
-                  type="button"
-                  onClick={() => copySmsInvite(family)}
-                  className="p-2 text-zinc-500 hover:text-black hover:bg-zinc-100 rounded-lg transition-colors text-xs font-karla flex items-center gap-1 cursor-pointer"
-                  title="Copy pre-formatted text message invite"
-                >
-                  {copiedFamilyId === family.id ? (
-                    <span className="text-emerald-600 font-semibold flex items-center gap-1">
-                      ✓ Copied SMS!
-                    </span>
-                  ) : (
-                    <>
-                      <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                {family.password && (
+                  <button
+                    type="button"
+                    onClick={() => copySmsInvite(family)}
+                    className="p-2 text-zinc-500 hover:text-black hover:bg-zinc-100 rounded-lg transition-colors text-xs font-karla flex items-center gap-1 cursor-pointer"
+                    title="Copy pre-formatted text message invite"
+                  >
+                    {copiedFamilyId === family.id ? (
+                      <span className="text-emerald-600 font-semibold flex items-center gap-1">
+                        ✓ Copied SMS!
+                      </span>
+                    ) : (
+                      <>
+                        <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                          <path
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            strokeWidth={2}
+                            d="M8 5H6a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2v-1M8 5a2 2 0 002 2h2a2 2 0 002-2M8 5a2 2 0 012-2h2a2 2 0 012 2m0 0h2a2 2 0 012 2v3m2 4H10m0 0l3-3m-3 3l3 3"
+                          />
+                        </svg>
+                        <span>Copy SMS</span>
+                      </>
+                    )}
+                  </button>
+                )}
+
+                {canEdit && (
+                  <>
+                    {/* Edit Family Details */}
+                    <button
+                      type="button"
+                      onClick={() => onOpenEditFamily(family)}
+                      className="p-2 text-zinc-400 hover:text-black hover:bg-zinc-100 rounded-lg transition-colors cursor-pointer"
+                      title="Edit family name or access code"
+                    >
+                      <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                         <path
                           strokeLinecap="round"
                           strokeLinejoin="round"
                           strokeWidth={2}
-                          d="M8 5H6a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2v-1M8 5a2 2 0 002 2h2a2 2 0 002-2M8 5a2 2 0 012-2h2a2 2 0 012 2m0 0h2a2 2 0 012 2v3m2 4H10m0 0l3-3m-3 3l3 3"
+                          d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z"
                         />
                       </svg>
-                      <span>Copy SMS</span>
-                    </>
-                  )}
-                </button>
+                    </button>
 
-                {/* Edit Family Details */}
-                <button
-                  type="button"
-                  onClick={() => onOpenEditFamily(family)}
-                  className="p-2 text-zinc-400 hover:text-black hover:bg-zinc-100 rounded-lg transition-colors cursor-pointer"
-                  title="Edit family name or access code"
-                >
-                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      strokeWidth={2}
-                      d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z"
-                    />
-                  </svg>
-                </button>
-
-                {/* Delete Family */}
-                <button
-                  type="button"
-                  onClick={() => onOpenDeleteFamily(family)}
-                  className="p-2 text-zinc-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors cursor-pointer"
-                  title="Delete family"
-                >
-                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      strokeWidth={2}
-                      d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"
-                    />
-                  </svg>
-                </button>
+                    {/* Delete Family */}
+                    <button
+                      type="button"
+                      onClick={() => onOpenDeleteFamily(family)}
+                      className="p-2 text-zinc-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors cursor-pointer"
+                      title="Delete family"
+                    >
+                      <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          strokeWidth={2}
+                          d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"
+                        />
+                      </svg>
+                    </button>
+                  </>
+                )}
               </div>
             </div>
 
@@ -280,13 +301,15 @@ export default function FamiliesTab({
                   <span className="text-xs font-sans uppercase tracking-wider text-zinc-500 font-semibold">
                     Party Members ({family.guests.length})
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => onOpenAddGuest(family)}
-                    className="text-xs font-sans uppercase tracking-wider text-sage hover:underline flex items-center gap-1 cursor-pointer"
-                  >
-                    + Add Guest to Party
-                  </button>
+                  {canEdit && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenAddGuest(family)}
+                      className="text-xs font-sans uppercase tracking-wider text-sage hover:underline flex items-center gap-1 cursor-pointer"
+                    >
+                      + Add Guest to Party
+                    </button>
+                  )}
                 </div>
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -321,23 +344,25 @@ export default function FamiliesTab({
                             </div>
                           </div>
 
-                          <div className="flex items-center gap-1">
-                            <button
-                              type="button"
-                              onClick={() => onOpenEditGuest(flatGuest)}
-                              className="px-2.5 py-1 text-xs font-karla text-zinc-600 hover:text-black bg-zinc-100 hover:bg-zinc-200 rounded-md transition-colors cursor-pointer"
-                            >
-                              Edit RSVP
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => onOpenDeleteGuest(flatGuest)}
-                              className="p-1 text-zinc-300 hover:text-red-600 rounded cursor-pointer"
-                              title="Remove guest"
-                            >
-                              ✕
-                            </button>
-                          </div>
+                          {canEdit && (
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => onOpenEditGuest(flatGuest)}
+                                className="px-2.5 py-1 text-xs font-karla text-zinc-600 hover:text-black bg-zinc-100 hover:bg-zinc-200 rounded-md transition-colors cursor-pointer"
+                              >
+                                Edit RSVP
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => onOpenDeleteGuest(flatGuest)}
+                                className="p-1 text-zinc-300 hover:text-red-600 rounded cursor-pointer"
+                                title="Remove guest"
+                              >
+                                ✕
+                              </button>
+                            </div>
+                          )}
                         </div>
 
                         {/* Guest Attendance & Details Grid */}

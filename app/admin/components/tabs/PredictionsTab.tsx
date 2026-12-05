@@ -6,9 +6,10 @@ import { updateGuestPredictions, bulkUpdatePredictions } from '../../../actions/
 
 interface PredictionsTabProps {
   guests: FlatGuest[]
+  canEdit: boolean
 }
 
-export default function PredictionsTab({ guests }: PredictionsTabProps) {
+export default function PredictionsTab({ guests, canEdit }: PredictionsTabProps) {
   const [onlyUnresponded, setOnlyUnresponded] = useState(false)
   const [onlyUnpredicted, setOnlyUnpredicted] = useState(false)
   const [selectedGuestIds, setSelectedGuestIds] = useState<Set<string>>(new Set())
@@ -81,7 +82,7 @@ export default function PredictionsTab({ guests }: PredictionsTabProps) {
     return (
       <div className="flex flex-col gap-1">
         <select
-          disabled={disabled || isPending}
+          disabled={!canEdit || disabled || isPending}
           value={predictedValue === true ? 'yes' : predictedValue === false ? 'no' : 'null'}
           onChange={(e) => {
             const val = e.target.value === 'yes' ? true : e.target.value === 'no' ? false : null
@@ -127,7 +128,7 @@ export default function PredictionsTab({ guests }: PredictionsTabProps) {
           </label>
         </div>
 
-        {selectedGuestIds.size > 0 && (
+        {canEdit && selectedGuestIds.size > 0 && (
           <div className="flex items-center gap-3 bg-zinc-50 p-2 rounded-lg border border-zinc-200 text-sm">
             <span className="font-semibold text-zinc-700">{selectedGuestIds.size} selected</span>
             <div className="h-4 w-px bg-zinc-300"></div>

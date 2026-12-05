@@ -129,12 +129,14 @@ function BroadcastItems({
 export function BroadcastView({
   broadcast,
   guestsByKey,
+  canEdit,
   onBack,
   onOpenConversation,
   onChanged,
 }: {
   broadcast: BroadcastSummary
   guestsByKey: Map<string, FlatGuest[]>
+  canEdit: boolean
   onBack: () => void
   onOpenConversation: (phone: string) => void
   onChanged: () => void
@@ -204,7 +206,7 @@ export function BroadcastView({
 
         {failedLatest.length > 0 && (
           <div className="flex flex-wrap items-center gap-2">
-            {retryableCount > 0 && (
+            {canEdit && retryableCount > 0 && (
               <button type="button" onClick={retry} disabled={retryState === 'Retrying…'} className="rounded-full bg-black px-4 py-2 text-xs font-karla text-white cursor-pointer disabled:opacity-50">
                 Retry {retryableCount} failed
               </button>

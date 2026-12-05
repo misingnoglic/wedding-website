@@ -1,3 +1,4 @@
+import type { AdminRole } from '@/lib/adminRole'
 import type { LinkEndpoint } from '@/lib/seating'
 
 export type Guest = {
@@ -39,7 +40,7 @@ export type FamilyWithGuests = {
   id: string
   name: string
   password: string
-  isAdmin: boolean
+  adminRole: AdminRole
   isRehearsalDinnerInvited: boolean
   persianTime: boolean
   hasLoggedIn: boolean

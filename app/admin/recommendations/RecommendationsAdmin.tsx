@@ -71,8 +71,10 @@ function itemToForm(item: RecommendationItem): FormState {
 
 export default function RecommendationsAdmin({
   initialItems,
+  canEdit = true,
 }: {
   initialItems: RecommendationItem[];
+  canEdit?: boolean;
 }) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
@@ -236,13 +238,15 @@ export default function RecommendationsAdmin({
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={openNew}
-          className="px-5 py-2.5 rounded-full bg-black text-white font-karla text-xs uppercase tracking-wider font-semibold hover:bg-sage transition-colors cursor-pointer shrink-0"
-        >
-          + Add Spot
-        </button>
+        {canEdit && (
+          <button
+            type="button"
+            onClick={openNew}
+            className="px-5 py-2.5 rounded-full bg-black text-white font-karla text-xs uppercase tracking-wider font-semibold hover:bg-sage transition-colors cursor-pointer shrink-0"
+          >
+            + Add Spot
+          </button>
+        )}
       </div>
 
       {/* KPI Strip */}
@@ -369,30 +373,34 @@ export default function RecommendationsAdmin({
                   >
                     Maps ↗
                   </a>
-                  <button
-                    type="button"
-                    disabled={isPending}
-                    onClick={() => handleTogglePublished(item)}
-                    className="px-3 py-1.5 rounded-full border border-zinc-200 text-xs font-karla text-zinc-600 hover:border-zinc-400 hover:text-black cursor-pointer"
-                  >
-                    {item.isPublished ? "Hide" : "Publish"}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => openEdit(item)}
-                    className="px-3.5 py-1.5 rounded-full bg-black text-white text-xs font-karla font-semibold hover:bg-sage transition-colors cursor-pointer"
-                  >
-                    Edit
-                  </button>
-                  <button
-                    type="button"
-                    disabled={isPending}
-                    onClick={() => handleDelete(item)}
-                    className="px-2.5 py-1.5 rounded-full text-xs font-karla text-red-600 hover:bg-red-50 cursor-pointer"
-                    aria-label={`Delete ${item.name}`}
-                  >
-                    Delete
-                  </button>
+                  {canEdit && (
+                    <>
+                      <button
+                        type="button"
+                        disabled={isPending}
+                        onClick={() => handleTogglePublished(item)}
+                        className="px-3 py-1.5 rounded-full border border-zinc-200 text-xs font-karla text-zinc-600 hover:border-zinc-400 hover:text-black cursor-pointer"
+                      >
+                        {item.isPublished ? "Hide" : "Publish"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openEdit(item)}
+                        className="px-3.5 py-1.5 rounded-full bg-black text-white text-xs font-karla font-semibold hover:bg-sage transition-colors cursor-pointer"
+                      >
+                        Edit
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isPending}
+                        onClick={() => handleDelete(item)}
+                        className="px-2.5 py-1.5 rounded-full text-xs font-karla text-red-600 hover:bg-red-50 cursor-pointer"
+                        aria-label={`Delete ${item.name}`}
+                      >
+                        Delete
+                      </button>
+                    </>
+                  )}
                 </div>
               </div>
             </div>

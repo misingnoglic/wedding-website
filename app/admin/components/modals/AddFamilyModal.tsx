@@ -120,18 +120,21 @@ export default function AddFamilyModal({
             />
           </div>
 
-          {/* Admin Toggle */}
-          <div className="flex items-center gap-2 pt-1">
-            <input
-              type="checkbox"
-              id="isAdminCheckbox"
-              name="isAdmin"
-              value="true"
-              className="accent-sage w-4 h-4 rounded cursor-pointer"
-            />
-            <label htmlFor="isAdminCheckbox" className="text-xs text-zinc-700 cursor-pointer select-none">
-              Grant Admin Privileges (Can view this dashboard and edit guests)
+          {/* Admin Role */}
+          <div className="pt-1">
+            <label htmlFor="add-family-admin-role" className="block text-xs font-sans uppercase tracking-wider text-zinc-500 mb-1">
+              Admin Access
             </label>
+            <select
+              id="add-family-admin-role"
+              name="adminRole"
+              defaultValue="NONE"
+              className="w-full px-3.5 py-2.5 bg-zinc-50 border border-zinc-200 rounded-xl text-sm focus:border-sage focus:ring-1 focus:ring-sage outline-none"
+            >
+              <option value="NONE">None (Regular Guest)</option>
+              <option value="READ_ONLY">Read-only Admin (View dashboard only)</option>
+              <option value="FULL">Full Admin (View and edit everything)</option>
+            </select>
           </div>
 
           <div className="flex items-center gap-2">

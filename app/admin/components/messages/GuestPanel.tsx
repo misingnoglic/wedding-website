@@ -10,6 +10,7 @@ interface GuestPanelProps {
   phone: string
   guests: FlatGuest[] // Guests whose phone matches this conversation
   allGuests: FlatGuest[]
+  canEdit: boolean
   onClose?: () => void // Shown when the panel is an overlay
   onEditGuest: (guest: FlatGuest) => void
   onTextGuest: (guest: FlatGuest) => void
@@ -40,7 +41,7 @@ function Section({ title, children }: { title: string; children: React.ReactNode
   )
 }
 
-export default function GuestPanel({ phone, guests, allGuests, onClose, onEditGuest, onTextGuest, onAssign }: GuestPanelProps) {
+export default function GuestPanel({ phone, guests, allGuests, canEdit, onClose, onEditGuest, onTextGuest, onAssign }: GuestPanelProps) {
   const [copied, setCopied] = useState(false)
   const [pendingAssign, setPendingAssign] = useState<FlatGuest | null>(null)
   const [isAssigning, setIsAssigning] = useState(false)
@@ -78,8 +79,9 @@ export default function GuestPanel({ phone, guests, allGuests, onClose, onEditGu
         {guests.length === 0 ? (
           <Section title="Unknown number">
             <p className="text-sm font-karla text-zinc-600">
-              {formatPhoneNumber(phone) || phone} isn&apos;t on any guest. Assign it to link this conversation and save the number.
+              {formatPhoneNumber(phone) || phone} isn&apos;t on any guest.{canEdit ? ' Assign it to link this conversation and save the number.' : ''}
             </p>
+            {canEdit && (
             <div className="mt-3">
               {pendingAssign ? (
                 <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 space-y-3">
@@ -112,6 +114,7 @@ export default function GuestPanel({ phone, guests, allGuests, onClose, onEditGu
                 />
               )}
             </div>
+            )}
           </Section>
         ) : (
           guests.map((guest) => (
@@ -127,9 +130,11 @@ export default function GuestPanel({ phone, guests, allGuests, onClose, onEditGu
                       </div>
                     )}
                   </div>
-                  <button type="button" onClick={() => onEditGuest(guest)} className="shrink-0 rounded-full border border-zinc-200 px-3 py-1 text-xs font-karla text-zinc-600 hover:border-sage hover:text-black cursor-pointer">
-                    Edit
-                  </button>
+                  {canEdit && (
+                    <button type="button" onClick={() => onEditGuest(guest)} className="shrink-0 rounded-full border border-zinc-200 px-3 py-1 text-xs font-karla text-zinc-600 hover:border-sage hover:text-black cursor-pointer">
+                      Edit
+                    </button>
+                  )}
                 </div>
                 {guest.familyPassword && (
                   <button type="button" onClick={() => copyCode(guest.familyPassword!)} className="mt-3 w-full flex items-center justify-between rounded-xl bg-zinc-50 px-3 py-2 text-xs font-karla hover:bg-zinc-100 cursor-pointer">
@@ -182,7 +187,7 @@ export default function GuestPanel({ phone, guests, allGuests, onClose, onEditGu
                   <Rsvp value={member.isAttendingWedding} />
                   {member.phoneNumber && getPhoneKey(member.phoneNumber) !== phoneKey && (
                     <button type="button" onClick={() => onTextGuest(member)} className="rounded-full bg-zinc-100 px-2.5 py-1 text-[11px] font-karla text-zinc-700 hover:bg-sage hover:text-white cursor-pointer">
-                      Text
+                      {canEdit ? 'Text' : 'View'}
                     </button>
                   )}
                 </li>

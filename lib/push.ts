@@ -14,7 +14,7 @@ export async function sendAdminPushNotification(title: string, body: string, url
     const adminSubscriptions = await db.pushSubscription.findMany({
       where: {
         family: {
-          isAdmin: true,
+          adminRole: 'FULL',
         },
       },
     })

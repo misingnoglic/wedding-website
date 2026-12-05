@@ -11,6 +11,7 @@ import FlightCard, { shortDate } from '../travel/FlightCard'
 interface TravelTabProps {
   guests: FlatGuest[]
   flights: FlightBoard
+  canEdit: boolean
   onOpenEditGuest: (guest: FlatGuest) => void
 }
 
@@ -25,7 +26,7 @@ const ATTENTION: Record<Attention, string> = {
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
 const card = 'bg-white rounded-2xl border border-zinc-200/80 shadow-sm p-4 sm:p-6 space-y-4'
 
-export default function TravelTab({ guests, flights, onOpenEditGuest }: TravelTabProps) {
+export default function TravelTab({ guests, flights, canEdit, onOpenEditGuest }: TravelTabProps) {
   const guestsById = useMemo(() => new Map(guests.map((g) => [g.id, g])), [guests])
   const attending = guests.filter((g) => g.isAttendingWedding === true)
 
@@ -47,6 +48,7 @@ export default function TravelTab({ guests, flights, onOpenEditGuest }: TravelTa
       key={`${flight.id}:${flight.adminUpdatedAt}`}
       flight={flight}
       guestsById={guestsById}
+      canEdit={canEdit}
       onOpenEditGuest={onOpenEditGuest}
       {...extra}
     />
@@ -129,7 +131,7 @@ export default function TravelTab({ guests, flights, onOpenEditGuest }: TravelTa
                       {e.guest.name} <span className="text-zinc-400">({e.guest.familyName})</span>:{' '}
                       {e.direction === 'ARRIVAL' ? 'arrival' : 'departure'} &ldquo;{e.flightNumber ?? ''}&rdquo; on &ldquo;{e.date ?? ''}&rdquo;
                     </span>
-                    {guest && (
+                    {canEdit && guest && (
                       <button
                         type="button"
                         onClick={() => onOpenEditGuest(guest)}
@@ -191,13 +193,15 @@ export default function TravelTab({ guests, flights, onOpenEditGuest }: TravelTa
                 {list.map((g) => (
                   <div key={g.id} className="flex justify-between items-center py-0.5">
                     <span className="truncate">{g.name}</span>
-                    <button
-                      type="button"
-                      onClick={() => onOpenEditGuest(g)}
-                      className="text-[10px] text-zinc-400 hover:text-black cursor-pointer ml-1 transition-colors"
-                    >
-                      edit
-                    </button>
+                    {canEdit && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenEditGuest(g)}
+                        className="text-[10px] text-zinc-400 hover:text-black cursor-pointer ml-1 transition-colors"
+                      >
+                        edit
+                      </button>
+                    )}
                   </div>
                 ))}
               </div>

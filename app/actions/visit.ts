@@ -15,7 +15,7 @@ export async function recordFamilyVisit() {
   try {
     const family = await db.family.findUnique({
       where: { id: familyId },
-      select: { id: true, name: true, isAdmin: true },
+      select: { id: true, name: true, adminRole: true },
     })
 
     if (!family) {
@@ -40,7 +40,7 @@ export async function recordFamilyVisit() {
 
     await logAuditEvent({
       familyId: family.id,
-      actorType: family.isAdmin ? 'ADMIN' : 'GUEST',
+      actorType: family.adminRole === 'FULL' ? 'ADMIN' : 'GUEST',
       actorName: family.name,
       eventType: 'WEBSITE_VISIT',
       description: `${family.name} visited the website.`,

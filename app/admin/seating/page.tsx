@@ -1,7 +1,9 @@
 import { Metadata } from 'next'
-import { getAuthenticatedAdmin } from '@/lib/auth'
+import { getAuthenticatedAdminViewer } from '@/lib/auth'
+import { isFullAdmin } from '@/lib/adminRole'
 import { db } from '@/lib/db'
 import { endpointFromColumns } from '@/lib/seating'
+import ReadOnlyBanner from '@/app/admin/components/ReadOnlyBanner'
 import SeatingLab from './SeatingLab'
 import { LabConfig, LabData, LabPlan } from './types'
 
@@ -13,7 +15,8 @@ export const metadata: Metadata = {
 export const dynamic = 'force-dynamic'
 
 export default async function SeatingLabPage() {
-  await getAuthenticatedAdmin()
+  const adminFamily = await getAuthenticatedAdminViewer()
+  const canEdit = isFullAdmin(adminFamily.adminRole)
 
   const [families, groups, linkRows, relationships, plans, settings] = await Promise.all([
     db.family.findMany({ include: { guests: { orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] } }, orderBy: { name: 'asc' } }),
@@ -69,5 +72,14 @@ export default async function SeatingLabPage() {
     settings: (settings?.config as Partial<LabConfig> | undefined) ?? null,
   }
 
-  return <SeatingLab data={data} />
+  return (
+    <>
+      {!canEdit && (
+        <div className="max-w-7xl mx-auto px-4 pt-4">
+          <ReadOnlyBanner />
+        </div>
+      )}
+      <SeatingLab data={data} canEdit={canEdit} />
+    </>
+  )
 }

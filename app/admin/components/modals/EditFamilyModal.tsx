@@ -79,18 +79,20 @@ export default function EditFamilyModal({
             />
           </div>
 
-          <div className="flex items-center gap-2 pt-1">
-            <input
-              type="checkbox"
-              id={`edit-admin-${family.id}`}
-              name="isAdmin"
-              value="true"
-              defaultChecked={family.isAdmin}
-              className="accent-sage w-4 h-4 rounded cursor-pointer"
-            />
-            <label htmlFor={`edit-admin-${family.id}`} className="text-xs text-zinc-700 cursor-pointer select-none">
-              Admin access
+          <div className="pt-1">
+            <label htmlFor={`edit-admin-${family.id}`} className="block text-xs font-sans uppercase tracking-wider text-zinc-500 mb-1">
+              Admin Access
             </label>
+            <select
+              id={`edit-admin-${family.id}`}
+              name="adminRole"
+              defaultValue={family.adminRole}
+              className="w-full px-3.5 py-2.5 bg-zinc-50 border border-zinc-200 rounded-xl text-sm focus:border-sage focus:ring-1 focus:ring-sage outline-none"
+            >
+              <option value="NONE">None (Regular Guest)</option>
+              <option value="READ_ONLY">Read-only Admin (View dashboard only)</option>
+              <option value="FULL">Full Admin (View and edit everything)</option>
+            </select>
           </div>
 
           <div className="flex items-center gap-2">

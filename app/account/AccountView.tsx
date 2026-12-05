@@ -3,6 +3,7 @@
 import { useState, useActionState, useEffect, useRef } from 'react'
 import Link from 'next/link'
 import { resetPassword, logoutFamily, updateFamilyName } from '@/app/actions/rsvp'
+import { type AdminRole, canViewAdmin } from '@/lib/adminRole'
 import PushNotificationManager from '@/app/admin/components/PushNotificationManager'
 
 type Guest = {
@@ -25,7 +26,7 @@ type Guest = {
 type Family = {
   id: string
   name: string
-  isAdmin?: boolean
+  adminRole?: AdminRole
   guests: Guest[]
 }
 
@@ -130,7 +131,7 @@ export default function AccountView({ family }: { family: Family }) {
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto">
-            {family.isAdmin && (
+            {canViewAdmin(family.adminRole) && (
               <Link
                 href="/admin"
                 className="flex-1 sm:flex-none text-center px-4 py-2 bg-purple-950 text-white rounded-xl font-sans tracking-wider uppercase text-xs hover:bg-black transition-all duration-300 shadow-sm flex items-center justify-center gap-1.5"

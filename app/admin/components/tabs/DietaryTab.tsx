@@ -4,10 +4,11 @@ import { FlatGuest } from '../../types'
 
 interface DietaryTabProps {
   guests: FlatGuest[]
+  canEdit: boolean
   onOpenEditGuest: (guest: FlatGuest) => void
 }
 
-export default function DietaryTab({ guests, onOpenEditGuest }: DietaryTabProps) {
+export default function DietaryTab({ guests, canEdit, onOpenEditGuest }: DietaryTabProps) {
   const dietaryGuests = guests.filter(
     (g) => g.dietaryRestrictions && g.dietaryRestrictions.trim().length > 0
   )
@@ -115,13 +116,15 @@ export default function DietaryTab({ guests, onOpenEditGuest }: DietaryTabProps)
                             </div>
                           )}
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => onOpenEditGuest(g)}
-                          className="text-[10px] text-zinc-400 hover:text-black cursor-pointer ml-2 transition-colors shrink-0"
-                        >
-                          edit
-                        </button>
+                        {canEdit && (
+                          <button
+                            type="button"
+                            onClick={() => onOpenEditGuest(g)}
+                            className="text-[10px] text-zinc-400 hover:text-black cursor-pointer ml-2 transition-colors shrink-0"
+                          >
+                            edit
+                          </button>
+                        )}
                       </div>
                     ))}
                   </div>

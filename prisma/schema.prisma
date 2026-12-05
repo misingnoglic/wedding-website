@@ -7,11 +7,17 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
+enum AdminRole {
+  NONE
+  READ_ONLY
+  FULL
+}
+
 model Family {
   id                       String             @id @default(cuid())
   name                     String
   password                 String             @unique
-  isAdmin                  Boolean            @default(false)
+  adminRole                AdminRole          @default(NONE)
   isRehearsalDinnerInvited Boolean            @default(false)
   persianTime              Boolean            @default(false) // Itinerary shows each entry's earlier Persian Time
   hasLoggedIn              Boolean            @default(false)

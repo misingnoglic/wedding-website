@@ -279,7 +279,7 @@ export async function getFamilyTimeline(familyId: string, includeAdmins: boolean
     orderBy: { firstLinkedAt: 'asc' },
   })
   const linkedIds = links.map((l) => l.visitorId)
-  const showAdmin = includeAdmins || family.isAdmin
+  const showAdmin = includeAdmins || family.adminRole === 'FULL'
   const adminFilter = showAdmin ? {} : { isAdmin: false }
 
   const [views, events, audits, visitorFamilies] = await Promise.all([

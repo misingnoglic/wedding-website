@@ -41,6 +41,7 @@ interface MessagesTabProps {
   initialThreads: InboxThread[]
   allGuests: FlatGuest[]
   itineraryGroups: AudienceItineraryGroup[]
+  canEdit: boolean
   currentAdminId: string
   currentAdminName: string
   onOpenMenu: () => void
@@ -61,6 +62,7 @@ export default function MessagesTab({
   initialThreads,
   allGuests,
   itineraryGroups,
+  canEdit,
   currentAdminId,
   currentAdminName,
   onOpenMenu,
@@ -74,7 +76,7 @@ export default function MessagesTab({
   const [messagesByKey, setMessagesByKey] = useState<Record<string, ThreadMessage[]>>({})
   const [pane, setPane] = useState<Pane>(() => {
     if (!initialTarget) return { kind: 'none' }
-    if ('compose' in initialTarget) return { kind: 'compose', request: initialTarget.compose, id: 0 }
+    if ('compose' in initialTarget) return canEdit ? { kind: 'compose', request: initialTarget.compose, id: 0 } : { kind: 'none' }
     return { kind: 'thread', phoneKey: getPhoneKey(initialTarget.phone) }
   })
   const [listView, setListView] = useState<ListView>('conversations')
@@ -95,10 +97,12 @@ export default function MessagesTab({
     setPrevInitialTarget(initialTarget)
     if (initialTarget) {
       if ('compose' in initialTarget) {
-        const nextId = composeCounter + 1
-        setComposeCounter(nextId)
-        setPane({ kind: 'compose', request: initialTarget.compose, id: nextId })
-        setIsPanelOpen(false)
+        if (canEdit) {
+          const nextId = composeCounter + 1
+          setComposeCounter(nextId)
+          setPane({ kind: 'compose', request: initialTarget.compose, id: nextId })
+          setIsPanelOpen(false)
+        }
       } else {
         setNewConversationPhone(initialTarget.phone)
         setListView('conversations')
@@ -201,7 +205,7 @@ export default function MessagesTab({
   useEffect(() => {
     const refresh = async () => {
       if (document.visibilityState !== 'visible') return
-      if (hasPendingStatusRef.current) await syncSmsStatusesAction().catch(() => 0)
+      if (canEdit && hasPendingStatusRef.current) await syncSmsStatusesAction().catch(() => 0)
       refreshThreads()
       if (selectedKeyRef.current) loadMessages(selectedKeyRef.current)
       if (listViewRef.current === 'broadcasts') refreshBroadcasts()
@@ -212,17 +216,17 @@ export default function MessagesTab({
       clearInterval(interval)
       document.removeEventListener('visibilitychange', refresh)
     }
-  }, [refreshThreads, loadMessages, refreshBroadcasts])
+  }, [canEdit, refreshThreads, loadMessages, refreshBroadcasts])
 
   // The open conversation is read by definition; tell the server whenever it has unread messages
   const activeUnread = fetchedThreads.find((t) => t.phoneKey === selectedKey)?.unreadCount || 0
   useEffect(() => {
-    if (selectedKey && activeUnread > 0) markThreadReadAction(selectedKey)
-  }, [selectedKey, activeUnread])
+    if (canEdit && selectedKey && activeUnread > 0) markThreadReadAction(selectedKey)
+  }, [canEdit, selectedKey, activeUnread])
 
   const threads = useMemo(
-    () => fetchedThreads.map((t) => (t.phoneKey === selectedKey && t.unreadCount > 0 ? { ...t, unreadCount: 0 } : t)),
-    [fetchedThreads, selectedKey]
+    () => fetchedThreads.map((t) => (canEdit && t.phoneKey === selectedKey && t.unreadCount > 0 ? { ...t, unreadCount: 0 } : t)),
+    [canEdit, fetchedThreads, selectedKey]
   )
 
   const activeThread = useMemo<InboxThread | null>(() => {
@@ -379,6 +383,7 @@ export default function MessagesTab({
         phone={activeThread.phone}
         guests={guestsByKey.get(activeThread.phoneKey) || []}
         allGuests={allGuests}
+        canEdit={canEdit}
         onClose={onClose}
         onEditGuest={onEditGuest}
         onTextGuest={(guest) => guest.phoneNumber && openPhone(guest.phoneNumber)}
@@ -387,7 +392,7 @@ export default function MessagesTab({
     )
 
   const renderPane = () => {
-    if (pane.kind === 'compose') {
+    if (pane.kind === 'compose' && canEdit) {
       return (
         <Composer
           key={pane.id}
@@ -414,6 +419,7 @@ export default function MessagesTab({
         <BroadcastView
           broadcast={activeBroadcast}
           guestsByKey={guestsByKey}
+          canEdit={canEdit}
           onBack={closePane}
           onOpenConversation={openPhone}
           onChanged={() => {
@@ -432,6 +438,7 @@ export default function MessagesTab({
               thread={activeThread}
               guests={guestsByKey.get(activeThread.phoneKey) || []}
               messages={messagesByKey[activeThread.phoneKey]}
+              canEdit={canEdit}
               draft={drafts[activeThread.phoneKey] || ''}
               onDraftChange={(value) => setDrafts((prev) => ({ ...prev, [activeThread.phoneKey]: value }))}
               onSend={handleSend}
@@ -492,14 +499,16 @@ export default function MessagesTab({
             <BroadcastList broadcasts={broadcasts} stats={twilioStats} selectedId={pane.kind === 'broadcast' ? pane.id : null} onSelect={openBroadcast} />
           }
           headerActions={
-            <button
-              type="button"
-              onClick={() => openComposer()}
-              className="flex items-center gap-1.5 rounded-full bg-sage px-3.5 py-2 text-xs font-karla font-semibold text-white hover:bg-black transition-colors cursor-pointer"
-            >
-              <Icon path={ICONS.compose} className="w-4 h-4" />
-              New
-            </button>
+            canEdit ? (
+              <button
+                type="button"
+                onClick={() => openComposer()}
+                className="flex items-center gap-1.5 rounded-full bg-sage px-3.5 py-2 text-xs font-karla font-semibold text-white hover:bg-black transition-colors cursor-pointer"
+              >
+                <Icon path={ICONS.compose} className="w-4 h-4" />
+                New
+              </button>
+            ) : undefined
           }
         />
       </div>

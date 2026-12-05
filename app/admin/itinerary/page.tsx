@@ -1,8 +1,10 @@
 import { Metadata } from 'next'
-import { getAuthenticatedAdmin } from '@/lib/auth'
+import { getAuthenticatedAdminViewer } from '@/lib/auth'
+import { isFullAdmin } from '@/lib/adminRole'
 import { db } from '@/lib/db'
 import { byFirstGuestLastName, declinedEverything } from '@/lib/itinerary'
 import { loadItinerary } from '@/lib/itineraryData'
+import ReadOnlyBanner from '@/app/admin/components/ReadOnlyBanner'
 import ItineraryAdmin from './ItineraryAdmin'
 
 export const metadata: Metadata = {
@@ -13,7 +15,8 @@ export const metadata: Metadata = {
 export const dynamic = 'force-dynamic'
 
 export default async function ItineraryAdminPage() {
-  await getAuthenticatedAdmin()
+  const adminFamily = await getAuthenticatedAdminViewer()
+  const canEdit = isFullAdmin(adminFamily.adminRole)
 
   const [{ entries, groups }, familyRows] = await Promise.all([
     loadItinerary(),
@@ -40,5 +43,14 @@ export default async function ItineraryAdminPage() {
     }))
     .sort(byFirstGuestLastName)
 
-  return <ItineraryAdmin entries={entries} groups={groups} families={families} />
+  return (
+    <>
+      {!canEdit && (
+        <div className="max-w-6xl mx-auto px-4 pt-4">
+          <ReadOnlyBanner />
+        </div>
+      )}
+      <ItineraryAdmin entries={entries} groups={groups} families={families} canEdit={canEdit} />
+    </>
+  )
 }

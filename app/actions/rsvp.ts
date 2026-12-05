@@ -184,14 +184,14 @@ export async function loginFamily(prevState: unknown, formData: FormData) {
     cookieStore.delete(IMPERSONATION_COOKIE)
     const firstLogin = !family.hasLoggedIn
     after(async () => {
-      const ctx = { ...analyticsCtx, familyId: family.id, isAdmin: family.isAdmin, impersonatorId: null }
+      const ctx = { ...analyticsCtx, familyId: family.id, isAdmin: family.adminRole === 'FULL', impersonatorId: null }
       await recordServerEvent(ctx, { type: 'login', label: family.name, data: { firstLogin, redirectUrl }, path: attemptPath })
       if (ctx.visitorId && !ctx.bot) await linkVisitorToFamily(ctx.visitorId, family.id, 'login').catch(() => {})
     })
 
     await logAuditEvent({
       familyId: family.id,
-      actorType: family.isAdmin ? 'ADMIN' : 'GUEST',
+      actorType: family.adminRole === 'FULL' ? 'ADMIN' : 'GUEST',
       actorName: family.name,
       eventType: 'GUEST_LOGIN',
       description: `${family.name} logged into their invitation.`,
@@ -525,7 +525,7 @@ export async function updateRsvp(prevState: unknown, formData: FormData) {
     if (guestChanges.length > 0) {
       const family = await db.family.findUnique({
         where: { id: familyId },
-        select: { name: true, isAdmin: true },
+        select: { name: true, adminRole: true },
       })
 
       const familyDisplayName = family?.name || 'Guest'
@@ -557,7 +557,7 @@ export async function updateRsvp(prevState: unknown, formData: FormData) {
       } else {
         await logAuditEvent({
           familyId,
-          actorType: family?.isAdmin ? 'ADMIN' : 'GUEST',
+          actorType: family?.adminRole === 'FULL' ? 'ADMIN' : 'GUEST',
           actorName: familyDisplayName,
           eventType: 'RSVP_UPDATED',
           description,
