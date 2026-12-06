@@ -3,6 +3,8 @@ import { db } from '@/lib/db'
 import { isAdminSession } from '@/lib/auth'
 import { enqueueFaceJobs } from '@/lib/faceQueue'
 
+export const maxDuration = 300
+
 function isAuthorizedCron(req: Request): boolean {
   const secret = process.env.CRON_SECRET
   if (!secret) return false

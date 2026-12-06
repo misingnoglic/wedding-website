@@ -5,6 +5,8 @@ import { signR2ViewUrl } from '@/lib/r2'
 import { enqueueFaceJobs, triggerGlobalRegroup } from '@/lib/faceQueue'
 import { attendingAnyEventWhere } from '@/lib/feedData'
 
+export const maxDuration = 800
+
 export async function GET() {
   if (!(await canViewAdminSession())) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
