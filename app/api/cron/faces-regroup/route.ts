@@ -2,6 +2,8 @@ import { NextResponse } from 'next/server'
 import { isAdminSession } from '@/lib/auth'
 import { triggerGlobalRegroup } from '@/lib/faceQueue'
 
+export const maxDuration = 800
+
 function isAuthorizedCron(req: Request): boolean {
   const secret = process.env.CRON_SECRET
   if (!secret) return false

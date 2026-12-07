@@ -2,6 +2,8 @@ import { NextResponse } from 'next/server'
 import { getOptionalSessionIdentity } from '@/lib/auth'
 import { verifyUploadTicket } from '@/lib/uploadTicket'
 
+export const maxDuration = 120
+
 // Statelessly pre-computes JPEG variants and face embeddings in the Python faces
 // service and caches them in Upstash Redis (2h TTL) while a guest is still editing
 // their draft post — zero Postgres rows or FaceGroup changes until they tap Post.

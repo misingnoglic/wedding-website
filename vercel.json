@@ -15,7 +15,15 @@
     },
     "faces": {
       "root": "faces/",
-      "entrypoint": "pyproject.toml"
+      "entrypoint": "pyproject.toml",
+      "functions": {
+        "main.py": {
+          "maxDuration": 800
+        },
+        "worker.py": {
+          "maxDuration": 800
+        }
+      }
     }
   },
   "images": {
