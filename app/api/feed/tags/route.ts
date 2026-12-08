@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { getOptionalSession } from '@/lib/auth'
+import { recordTagNotification } from '@/lib/feedNotifications'
 
 async function refreshFaceGroupStats(groupId: string): Promise<void> {
   const [faceCount, confirmedMedia] = await Promise.all([
@@ -151,18 +152,15 @@ export async function POST(req: Request) {
   })
 
   // Queue a batched notification only for newly-added tags (skip self-tags and re-confirms)
-  if (!existingTagForGuest && media.kind === 'photo' && targetGuest.familyId !== session.family.id) {
-    await db.notificationQueue
-      .create({
-        data: {
-          familyId: targetGuest.familyId,
-          kind: 'tagged',
-          postId: media.postId,
-          mediaId: media.id,
-          guestName: targetGuest.name,
-        },
-      })
-      .catch(() => {})
+  if (!existingTagForGuest && media.kind === 'photo' && targetGuest.id !== actor?.id) {
+    await recordTagNotification({
+      postId: media.postId,
+      mediaId: media.id,
+      targetGuestId: targetGuest.id,
+      targetFamilyId: targetGuest.familyId,
+      actorGuestId: actor?.id ?? null,
+      actorGuestName: actor?.name ?? null,
+    }).catch(() => {})
   }
 
   return NextResponse.json({

@@ -1,9 +1,11 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
+import Link from 'next/link'
 import MuxPlayer from '@mux/mux-player-react'
 import {
   ArrowUp,
+  Bell,
   Camera,
   Check,
   ChevronDown,
@@ -37,6 +39,7 @@ interface FeedClientProps {
   initialActiveGuestId: string | null
   isAdmin: boolean
   guestDirectory: GuestDirectoryItem[]
+  initialUnreadCount?: number
 }
 
 function formatDate(iso: string | null): string {
@@ -69,6 +72,7 @@ export default function FeedClient({
   partyGuests,
   initialActiveGuestId,
   guestDirectory,
+  initialUnreadCount = 0,
 }: FeedClientProps) {
   const {
     draftItems,
@@ -87,6 +91,36 @@ export default function FeedClient({
   const [viewMode, setViewMode] = useState<'feed' | 'grid'>('feed')
   const [activeGuestId, setActiveGuestId] = useState<string | null>(initialActiveGuestId)
   const [showGuestSwitcher, setShowGuestSwitcher] = useState(false)
+  const [unreadCount, setUnreadCount] = useState(initialUnreadCount)
+
+  useEffect(() => {
+    let cancelled = false
+    async function refreshUnreadCount() {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return
+      try {
+        const res = await fetch('/api/feed/notifications/unread-count', { cache: 'no-store' })
+        if (!res.ok || cancelled) return
+        const data = (await res.json()) as { unreadCount?: number }
+        if (typeof data.unreadCount === 'number' && !cancelled) {
+          setUnreadCount(data.unreadCount)
+        }
+      } catch {}
+    }
+
+    const onVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        refreshUnreadCount()
+      }
+    }
+
+    window.addEventListener('focus', onVisibilityOrFocus)
+    document.addEventListener('visibilitychange', onVisibilityOrFocus)
+    return () => {
+      cancelled = true
+      window.removeEventListener('focus', onVisibilityOrFocus)
+      document.removeEventListener('visibilitychange', onVisibilityOrFocus)
+    }
+  }, [activeGuestId])
 
   // Composer state
   const [caption, setCaption] = useState('')
@@ -384,6 +418,15 @@ export default function FeedClient({
       })
       if (!res.ok) {
         setActiveGuestId(previousGuestId)
+      } else {
+        fetch('/api/feed/notifications/unread-count', { cache: 'no-store' })
+          .then((r) => (r.ok ? r.json() : null))
+          .then((d: { unreadCount?: number } | null) => {
+            if (typeof d?.unreadCount === 'number') {
+              setUnreadCount(d.unreadCount)
+            }
+          })
+          .catch(() => {})
       }
     } catch {
       setActiveGuestId(previousGuestId)
@@ -779,25 +822,41 @@ export default function FeedClient({
           )}
         </div>
 
-        <div className="inline-flex rounded-full bg-white border border-zinc-200 p-0.5 text-xs font-karla">
-          <button
-            type="button"
-            onClick={() => setViewMode('feed')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full transition-colors cursor-pointer ${viewMode === 'feed' ? 'bg-black text-white' : 'text-zinc-600 hover:text-black'
-              }`}
+        <div className="flex items-center gap-2">
+          <Link
+            href="/feed/activity"
+            aria-label={unreadCount > 0 ? `Activity (${unreadCount} unread)` : 'Activity'}
+            className="relative inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white border border-zinc-200 hover:border-sage text-xs font-karla text-zinc-700 hover:text-black transition-colors"
           >
-            <Rows3 className="w-3.5 h-3.5" strokeWidth={1.75} />
-            <span>Feed</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setViewMode('grid')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full transition-colors cursor-pointer ${viewMode === 'grid' ? 'bg-black text-white' : 'text-zinc-600 hover:text-black'
-              }`}
-          >
-            <LayoutGrid className="w-3.5 h-3.5" strokeWidth={1.75} />
-            <span>Grid</span>
-          </button>
+            <Bell className="w-3.5 h-3.5" strokeWidth={1.75} />
+            <span>Activity</span>
+            {unreadCount > 0 && (
+              <span className="inline-flex items-center justify-center min-w-[1.15rem] h-[1.15rem] px-1 rounded-full bg-sage text-white text-[10px] font-semibold leading-none">
+                {unreadCount > 99 ? '99+' : unreadCount}
+              </span>
+            )}
+          </Link>
+
+          <div className="inline-flex rounded-full bg-white border border-zinc-200 p-0.5 text-xs font-karla">
+            <button
+              type="button"
+              onClick={() => setViewMode('feed')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full transition-colors cursor-pointer ${viewMode === 'feed' ? 'bg-black text-white' : 'text-zinc-600 hover:text-black'
+                }`}
+            >
+              <Rows3 className="w-3.5 h-3.5" strokeWidth={1.75} />
+              <span>Feed</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('grid')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full transition-colors cursor-pointer ${viewMode === 'grid' ? 'bg-black text-white' : 'text-zinc-600 hover:text-black'
+                }`}
+            >
+              <LayoutGrid className="w-3.5 h-3.5" strokeWidth={1.75} />
+              <span>Grid</span>
+            </button>
+          </div>
         </div>
       </div>
 
@@ -1282,9 +1341,12 @@ export default function FeedClient({
                         </span>
                       )}
                     </div>
-                    <p className="font-karla text-xs text-zinc-400">
+                    <Link
+                      href={`/feed/posts/${post.id}`}
+                      className="font-karla text-xs text-zinc-400 hover:text-sage transition-colors inline-block"
+                    >
                       {formatDate(post.media[0]?.takenAt ?? post.createdAt)}
-                    </p>
+                    </Link>
                   </div>
                 </div>
 

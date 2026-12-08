@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { getOptionalSession } from '@/lib/auth'
+import { recordCommentNotification } from '@/lib/feedNotifications'
 
 export async function POST(
   req: Request,
@@ -29,7 +30,11 @@ export async function POST(
       id: postId,
       ...(session.family.adminRole === 'FULL' ? {} : { hiddenAt: null }),
     },
-    select: { id: true },
+    select: {
+      id: true,
+      postedByGuestId: true,
+      postedBy: { select: { familyId: true } },
+    },
   })
   if (!post) {
     return NextResponse.json({ error: 'Post not found' }, { status: 404 })
@@ -45,6 +50,16 @@ export async function POST(
       guest: { select: { id: true, name: true } },
     },
   })
+
+  await recordCommentNotification({
+    postId,
+    commentId: comment.id,
+    commentBody: comment.body,
+    postAuthorGuestId: post.postedByGuestId,
+    postAuthorFamilyId: post.postedBy.familyId,
+    actorGuestId: guest.id,
+    actorGuestName: guest.name,
+  }).catch(() => {})
 
   return NextResponse.json({
     comment: {

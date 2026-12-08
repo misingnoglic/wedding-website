@@ -105,9 +105,11 @@ model Guest {
   faceGroups     FaceGroup[]
   tags           Tag[]
   tagsCreated    Tag[]         @relation("TagCreator")
-  faceDeclines   FaceDecline[]
-  likes          Like[]
-  comments       Comment[]
+  faceDeclines          FaceDecline[]
+  likes                 Like[]
+  comments              Comment[]
+  notificationsReceived NotificationQueue[] @relation("NotificationRecipient")
+  notificationsActed    NotificationQueue[] @relation("NotificationActor")
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -572,6 +574,7 @@ model Post {
   media              Media[]
   likes              Like[]
   comments           Comment[]
+  notifications      NotificationQueue[]
   createdAt          DateTime  @default(now())
   updatedAt          DateTime  @updatedAt
 
@@ -704,15 +707,16 @@ model Like {
 }
 
 model Comment {
-  id        String    @id @default(cuid())
-  postId    String
-  post      Post      @relation(fields: [postId], references: [id], onDelete: Cascade)
-  guestId   String
-  guest     Guest     @relation(fields: [guestId], references: [id], onDelete: Cascade)
-  body      String
-  hiddenAt  DateTime?
-  createdAt DateTime  @default(now())
-  updatedAt DateTime  @updatedAt
+  id            String              @id @default(cuid())
+  postId        String
+  post          Post                @relation(fields: [postId], references: [id], onDelete: Cascade)
+  guestId       String
+  guest         Guest               @relation(fields: [guestId], references: [id], onDelete: Cascade)
+  body          String
+  hiddenAt      DateTime?
+  notifications NotificationQueue[]
+  createdAt     DateTime            @default(now())
+  updatedAt     DateTime            @updatedAt
 
   @@index([postId, createdAt])
 }
@@ -728,19 +732,31 @@ model FaceSettings {
 }
 
 model NotificationQueue {
-  id         String    @id @default(cuid())
-  familyId   String
-  family     Family    @relation(fields: [familyId], references: [id], onDelete: Cascade)
-  kind       String // tagged | comment | announcement
-  postId     String?
-  mediaId    String?
-  guestName  String?
-  message    String?
-  sentPushAt DateTime?
-  sentSmsAt  DateTime?
-  createdAt  DateTime  @default(now())
+  id               String    @id @default(cuid())
+  familyId         String
+  family           Family    @relation(fields: [familyId], references: [id], onDelete: Cascade)
+  recipientGuestId String?
+  recipientGuest   Guest?    @relation("NotificationRecipient", fields: [recipientGuestId], references: [id], onDelete: Cascade)
+  actorGuestId     String?
+  actorGuest       Guest?    @relation("NotificationActor", fields: [actorGuestId], references: [id], onDelete: SetNull)
+  kind             String // like | comment | tagged | announcement
+  postId           String?
+  post             Post?     @relation(fields: [postId], references: [id], onDelete: Cascade)
+  mediaId          String?
+  commentId        String?
+  comment          Comment?  @relation(fields: [commentId], references: [id], onDelete: Cascade)
+  guestName        String?
+  message          String?
+  readAt           DateTime?
+  sentPushAt       DateTime?
+  sentSmsAt        DateTime?
+  createdAt        DateTime  @default(now())
 
   @@index([familyId, createdAt])
+  @@index([familyId, readAt, createdAt])
+  @@index([recipientGuestId, readAt, createdAt])
+  @@index([postId, kind, actorGuestId])
+  @@index([commentId])
   @@index([sentPushAt])
   @@index([sentSmsAt])
 }

@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { getOptionalSession } from '@/lib/auth'
+import { recordLikeNotification, removeLikeNotification } from '@/lib/feedNotifications'
 
 export async function POST(
   req: Request,
@@ -23,7 +24,11 @@ export async function POST(
       id: postId,
       ...(session.family.adminRole === 'FULL' ? {} : { hiddenAt: null }),
     },
-    select: { id: true },
+    select: {
+      id: true,
+      postedByGuestId: true,
+      postedBy: { select: { familyId: true } },
+    },
   })
   if (!post) {
     return NextResponse.json({ error: 'Post not found' }, { status: 404 })
@@ -47,10 +52,21 @@ export async function POST(
       create: { postId, guestId: guest.id },
       update: {},
     })
+    await recordLikeNotification({
+      postId,
+      postAuthorGuestId: post.postedByGuestId,
+      postAuthorFamilyId: post.postedBy.familyId,
+      actorGuestId: guest.id,
+      actorGuestName: guest.name,
+    }).catch(() => {})
   } else {
     await db.like.deleteMany({
       where: { postId, guestId: guest.id },
     })
+    await removeLikeNotification({
+      postId,
+      actorGuestId: guest.id,
+    }).catch(() => {})
   }
 
   const likeCount = await db.like.count({ where: { postId } })

@@ -2,6 +2,7 @@ import type { Metadata } from 'next'
 import { redirect } from 'next/navigation'
 import { getOptionalSession } from '@/lib/auth'
 import { loadFeedPosts, loadGuestDirectory } from '@/lib/feedData'
+import { countUnreadNotifications } from '@/lib/feedNotifications'
 import FeedClient from './FeedClient'
 
 export const metadata: Metadata = {
@@ -27,22 +28,24 @@ export default async function FeedPage() {
         ? partyGuests[0].id
         : null
 
-  const [{ posts, nextCursor }, { posts: pinnedPosts }, guestDirectory] = await Promise.all([
-    loadFeedPosts({
-      viewerFamilyId: session.family.id,
-      viewerGuestId: activeGuestId ?? partyGuests[0]?.id ?? null,
-      viewerIsAdmin: session.family.adminRole === 'FULL',
-      limit: 24,
-    }),
-    loadFeedPosts({
-      viewerFamilyId: session.family.id,
-      viewerGuestId: activeGuestId ?? partyGuests[0]?.id ?? null,
-      viewerIsAdmin: session.family.adminRole === 'FULL',
-      pinnedOnly: true,
-      limit: 3,
-    }),
-    loadGuestDirectory(),
-  ])
+  const [{ posts, nextCursor }, { posts: pinnedPosts }, guestDirectory, initialUnreadCount] =
+    await Promise.all([
+      loadFeedPosts({
+        viewerFamilyId: session.family.id,
+        viewerGuestId: activeGuestId ?? partyGuests[0]?.id ?? null,
+        viewerIsAdmin: session.family.adminRole === 'FULL',
+        limit: 24,
+      }),
+      loadFeedPosts({
+        viewerFamilyId: session.family.id,
+        viewerGuestId: activeGuestId ?? partyGuests[0]?.id ?? null,
+        viewerIsAdmin: session.family.adminRole === 'FULL',
+        pinnedOnly: true,
+        limit: 3,
+      }),
+      loadGuestDirectory(),
+      countUnreadNotifications(session.family.id, activeGuestId),
+    ])
 
   return (
     <div className="w-full max-w-4xl px-4 py-8 md:py-12 mx-auto animate-fade-in">
@@ -61,6 +64,7 @@ export default async function FeedPage() {
         initialActiveGuestId={activeGuestId}
         isAdmin={session.family.adminRole === 'FULL'}
         guestDirectory={guestDirectory}
+        initialUnreadCount={initialUnreadCount}
       />
     </div>
   )
