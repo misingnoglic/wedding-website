@@ -13,7 +13,7 @@ const links = [
     { href: "/itinerary", label: "Itinerary" },
     { href: "/recommendations", label: "Recommendations" },
     { href: "/faq", label: "FAQ" },
-    { href: "/gallery", label: "Gallery" },
+    { href: "/feed", label: "Feed" },
     { href: "/contact", label: "Contact" },
     { href: "/account", label: "Account" },
     { href: "/currency", label: "Currency" },
