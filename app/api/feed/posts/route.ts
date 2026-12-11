@@ -192,7 +192,7 @@ export async function POST(req: Request) {
   const firstTakenAt = rawMedia.find((m) => m.takenAt)?.takenAt ?? null
   const event = isWeddingEvent(body?.event)
     ? body.event
-    : guessWeddingEvent(firstTakenAt ?? new Date())
+    : guessWeddingEvent(firstTakenAt)
 
   const post = await db.post.create({
     data: {

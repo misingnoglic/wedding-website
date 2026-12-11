@@ -15,7 +15,7 @@ export function isWeddingEvent(value: string | null | undefined): value is Weddi
 }
 
 // Guess the wedding event from a photo's timestamp in Cabo San Lucas local time (UTC-7, MST).
-// Dec 10, 2026: Welcome Party
+// Dec 11, 2026 3:30 PM – 8:00 PM (4–7 PM with buffer): Welcome Party
 // Dec 12, 2026 (through 5 AM Dec 13 for the after-party): Wedding Day
 // Outside those event windows (or missing EXIF): null (no event tag).
 export function guessWeddingEvent(takenAt: Date | string | null | undefined): WeddingEvent | null {
@@ -30,9 +30,10 @@ export function guessWeddingEvent(takenAt: Date | string | null | undefined): We
   const month = cabo.getUTCMonth() + 1 // 1-12
   const day = cabo.getUTCDate()
   const hour = cabo.getUTCHours()
+  const minutesOfDay = hour * 60 + cabo.getUTCMinutes()
 
   if (year !== 2026 || month !== 12) return null
-  if (day === 10) return 'WELCOME'
+  if (day === 11 && minutesOfDay >= 15 * 60 + 30 && minutesOfDay < 20 * 60) return 'WELCOME'
   if (day === 12 || (day === 13 && hour < 5)) return 'WEDDING'
   return null
 }
