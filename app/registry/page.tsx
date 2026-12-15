@@ -30,6 +30,20 @@ export default function Registry() {
                     <span className="text-sage text-sm font-karla group-hover:underline underline-offset-4">View Registry &rarr;</span>
                 </a>
             </div>
+
+            <div className="max-w-xl mx-auto mt-8 p-8 bg-zinc-50 border border-zinc-200 rounded-sm">
+                <h3 className="text-xl font-sans tracking-wide uppercase text-black mb-3">Cards &amp; Checks</h3>
+                <p className="text-zinc-600 font-karla leading-relaxed mb-4">
+                    If you’d like to send a card or contribute to our next chapter by check, you are welcome to mail it to our home:
+                </p>
+                <address className="not-italic text-zinc-800 font-karla leading-relaxed">
+                    Arya Boudaie &amp; Christa Caggiano
+                    <br />
+                    175 E. 96th Street, Apt 5F
+                    <br />
+                    New York, NY 10128
+                </address>
+            </div>
         </div>
     );
 }

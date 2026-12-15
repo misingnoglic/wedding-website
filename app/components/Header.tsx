@@ -14,6 +14,7 @@ const links = [
     { href: "/recommendations", label: "Recommendations" },
     { href: "/faq", label: "FAQ" },
     { href: "/feed", label: "Feed" },
+    { href: "/registry", label: "Registry" },
     { href: "/contact", label: "Contact" },
     { href: "/account", label: "Account" },
     { href: "/currency", label: "Currency" },
