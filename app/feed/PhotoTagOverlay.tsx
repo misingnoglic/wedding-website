@@ -20,7 +20,10 @@ export default function PhotoTagOverlay({
   const [taggingMode, setTaggingMode] = useState(false)
   const [activeFace, setActiveFace] = useState<FeedFaceItem | null>(null)
   const [search, setSearch] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [localDeclines, setLocalDeclines] = useState<Record<string, string[]>>({})
   const searchInputRef = useRef<HTMLInputElement>(null)
+  const popoverRef = useRef<HTMLDivElement>(null)
   const [undoInfo, setUndoInfo] = useState<{
     mediaId: string
     guestId: string
@@ -31,6 +34,18 @@ export default function PhotoTagOverlay({
   const tagByFaceId = new Map(
     media.tags.filter((t) => t.faceId).map((t) => [t.faceId!, t])
   )
+  const taggedGuestIds = new Set(media.tags.map((t) => t.guestId))
+
+  function getSuggestedGuest(face: FeedFaceItem): { id: string; name: string } | null {
+    if (tagByFaceId.has(face.id)) return null
+    if (!face.groupGuestId || !face.groupGuestName) return null
+    if (taggedGuestIds.has(face.groupGuestId)) return null
+    if (face.declinedGuestIds.includes(face.groupGuestId)) return null
+    if (localDeclines[face.id]?.includes(face.groupGuestId)) return null
+    return { id: face.groupGuestId, name: face.groupGuestName }
+  }
+
+  const activeSuggestion = activeFace ? getSuggestedGuest(activeFace) : null
 
   const filteredGuests = search.trim()
     ? guestDirectory
@@ -39,18 +54,45 @@ export default function PhotoTagOverlay({
     : guestDirectory.slice(0, 6)
 
   async function assignTag(guestId: string, faceId: string | null) {
-    const res = await fetch('/api/feed/tags', {
+    setBusy(true)
+    try {
+      const res = await fetch('/api/feed/tags', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mediaId: media.id, guestId, faceId }),
+      })
+      if (res.ok) {
+        const data = (await res.json()) as { tag: FeedTagItem }
+        if (faceId) {
+          setLocalDeclines((prev) => {
+            const list = prev[faceId]
+            if (!list?.includes(guestId)) return prev
+            return { ...prev, [faceId]: list.filter((id) => id !== guestId) }
+          })
+        }
+        onTagAdded(media.id, data.tag)
+        setActiveFace(null)
+        setSearch('')
+        setUndoInfo(null)
+      }
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function declineSuggestion(faceId: string, guestId: string) {
+    setLocalDeclines((prev) => ({
+      ...prev,
+      [faceId]: prev[faceId]?.includes(guestId) ? prev[faceId] : [...(prev[faceId] ?? []), guestId],
+    }))
+    requestAnimationFrame(() => {
+      searchInputRef.current?.focus()
+    })
+    await fetch('/api/feed/faces/decline', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ mediaId: media.id, guestId, faceId }),
-    })
-    if (res.ok) {
-      const data = (await res.json()) as { tag: FeedTagItem }
-      onTagAdded(media.id, data.tag)
-      setActiveFace(null)
-      setSearch('')
-      setUndoInfo(null)
-    }
+      body: JSON.stringify({ faceId, guestId }),
+    }).catch(() => {})
   }
 
   async function removeTag(tag: FeedTagItem) {
@@ -60,6 +102,13 @@ export default function PhotoTagOverlay({
       body: JSON.stringify({ mediaId: media.id, guestId: tag.guestId }),
     })
     if (res.ok) {
+      if (tag.faceId) {
+        const fid = tag.faceId
+        setLocalDeclines((prev) => ({
+          ...prev,
+          [fid]: prev[fid]?.includes(tag.guestId) ? prev[fid] : [...(prev[fid] ?? []), tag.guestId],
+        }))
+      }
       onTagRemoved(media.id, tag.guestId, tag.faceId)
       setUndoInfo({
         mediaId: media.id,
@@ -134,6 +183,7 @@ export default function PhotoTagOverlay({
           {taggingMode &&
             media.faces.map((face) => {
               const tag = tagByFaceId.get(face.id)
+              const suggestion = getSuggestedGuest(face)
               return (
                 <button
                   key={face.id}
@@ -141,8 +191,16 @@ export default function PhotoTagOverlay({
                   onClick={() => {
                     setActiveFace(face)
                     setSearch('')
-                    searchInputRef.current?.focus()
-                    searchInputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+                    if (suggestion) {
+                      requestAnimationFrame(() => {
+                        popoverRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+                      })
+                    } else {
+                      requestAnimationFrame(() => {
+                        searchInputRef.current?.focus()
+                        searchInputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+                      })
+                    }
                   }}
                   style={{
                     left: `${face.boxX * 100}%`,
@@ -157,13 +215,23 @@ export default function PhotoTagOverlay({
                         ? 'border-white/70 hover:border-sage'
                         : 'border-amber-300/80 border-dashed hover:border-amber-200'
                   }`}
-                  title={tag ? tag.guestName : 'Tap to tag'}
+                  title={
+                    tag
+                      ? tag.guestName
+                      : suggestion
+                        ? `Is this ${suggestion.name}?`
+                        : 'Tap to tag'
+                  }
                 >
-                  {tag && (
+                  {tag ? (
                     <span className="absolute -bottom-6 left-1/2 -translate-x-1/2 whitespace-nowrap px-2 py-0.5 rounded-full bg-black/75 text-white text-[11px] font-karla">
                       {tag.guestName}
                     </span>
-                  )}
+                  ) : suggestion ? (
+                    <span className="absolute -bottom-6 left-1/2 -translate-x-1/2 whitespace-nowrap px-2 py-0.5 rounded-full bg-amber-950/85 border border-amber-300/50 text-amber-100 text-[11px] font-karla">
+                      {suggestion.name}?
+                    </span>
+                  ) : null}
                 </button>
               )
             })}
@@ -230,14 +298,19 @@ export default function PhotoTagOverlay({
 
       {/* Tag picker popover (for a tapped face OR manual tag-without-face) */}
       {taggingMode && (
-        <div className="mx-auto max-w-sm bg-white rounded-xl p-3.5 text-left space-y-2.5 shadow-xl">
+        <div
+          ref={popoverRef}
+          className="mx-auto max-w-sm bg-white rounded-xl p-3.5 text-left space-y-2.5 shadow-xl"
+        >
           <div className="flex items-center justify-between">
             <span className="font-sans text-xs uppercase tracking-wider text-zinc-600">
-              {activeFace
-                ? 'Who is this face?'
-                : media.faces.length > 0
-                  ? 'Tap a face above, or tag someone'
-                  : 'Tag someone in this item'}
+              {activeFace && activeSuggestion
+                ? 'Confirm face'
+                : activeFace
+                  ? 'Who is this face?'
+                  : media.faces.length > 0
+                    ? 'Tap a face above, or tag someone'
+                    : 'Tag someone in this item'}
             </span>
             <button
               type="button"
@@ -252,27 +325,56 @@ export default function PhotoTagOverlay({
               <X className="w-4 h-4" strokeWidth={1.75} />
             </button>
           </div>
-          <input
-            ref={searchInputRef}
-            type="text"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search guest name..."
-            autoFocus
-            className="w-full px-3 py-1.5 rounded-lg border border-zinc-200 focus:border-sage focus:ring-2 focus:ring-sage/30 focus:outline-none font-karla text-sm text-black"
-          />
-          <div className="flex flex-wrap gap-1.5">
-            {filteredGuests.map((g) => (
-              <button
-                key={g.id}
-                type="button"
-                onClick={() => assignTag(g.id, activeFace?.id ?? null)}
-                className="px-2.5 py-1 rounded-full bg-zinc-100 hover:bg-sage hover:text-white text-xs font-karla text-black cursor-pointer"
-              >
-                {g.name}
-              </button>
-            ))}
-          </div>
+          {activeFace && activeSuggestion ? (
+            <div className="space-y-2.5">
+              <p className="font-karla text-sm text-black">
+                Is this <strong>{activeSuggestion.name}</strong>?
+              </p>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => assignTag(activeSuggestion.id, activeFace.id)}
+                  className="flex-1 py-1.5 px-3 rounded-lg bg-sage text-white text-xs font-karla font-medium hover:opacity-90 cursor-pointer disabled:opacity-60"
+                >
+                  Yes
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => declineSuggestion(activeFace.id, activeSuggestion.id)}
+                  className="flex-1 py-1.5 px-3 rounded-lg bg-zinc-100 hover:bg-zinc-200 text-xs font-karla text-zinc-800 cursor-pointer disabled:opacity-60"
+                >
+                  No, someone else
+                </button>
+              </div>
+            </div>
+          ) : (
+            <>
+              <input
+                ref={searchInputRef}
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search guest name..."
+                autoFocus
+                className="w-full px-3 py-1.5 rounded-lg border border-zinc-200 focus:border-sage focus:ring-2 focus:ring-sage/30 focus:outline-none font-karla text-sm text-black"
+              />
+              <div className="flex flex-wrap gap-1.5">
+                {filteredGuests.map((g) => (
+                  <button
+                    key={g.id}
+                    type="button"
+                    disabled={busy}
+                    onClick={() => assignTag(g.id, activeFace?.id ?? null)}
+                    className="px-2.5 py-1 rounded-full bg-zinc-100 hover:bg-sage hover:text-white text-xs font-karla text-black cursor-pointer disabled:opacity-60"
+                  >
+                    {g.name}
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
         </div>
       )}
     </div>

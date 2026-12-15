@@ -479,6 +479,79 @@ def assign_photo_auto_tags_best_first(
     return tags
 
 
+def compute_retroactive_auto_tags(
+    faces: Iterable[FaceRecord],
+    groups: dict[str, GroupState],
+    photo_media_ids: set[str],
+    existing_tags_by_media: dict[str, set[str]],
+    tagged_face_ids: set[str],
+    params: GroupingParams = GroupingParams(),
+) -> list[tuple[str, str, str]]:
+    """Compute retroactive (media_id, guest_id, face_id) auto-tags across existing photos.
+
+    Applies the exact same best-match-first, confirmation-count, auto-tag cutoff,
+    second-best-margin, and decline rules as process_media(). Only considers unlocked,
+    non-dismissed, untagged faces belonging to `photo_media_ids`.
+    """
+    named_groups: list[tuple[str, int, np.ndarray]] = []
+    has_eligible_guest = False
+    for grp in groups.values():
+        if grp.kind != "person" or not grp.guest_id:
+            continue
+        c = grp.confirmed_centroid() if grp.confirmed_embeddings else grp.centroid()
+        if c is None:
+            continue
+        conf_count = len(grp.confirmed_media_ids)
+        if conf_count >= params.confirmations_needed:
+            has_eligible_guest = True
+        named_groups.append((grp.guest_id, conf_count, c))
+
+    if not has_eligible_guest:
+        return []
+
+    faces_by_media: dict[str, list[FaceRecord]] = {}
+    for face in faces:
+        if (
+            face.is_locked
+            or face.state == "dismissed"
+            or face.media_id not in photo_media_ids
+            or face.face_id in tagged_face_ids
+        ):
+            continue
+        faces_by_media.setdefault(face.media_id, []).append(face)
+
+    results: list[tuple[str, str, str]] = []
+    for media_id, media_faces in faces_by_media.items():
+        named_candidates_by_face: dict[int, list[tuple[str, int, float]]] = {}
+        declined_by_face: dict[int, set[str]] = {}
+        for idx, face in enumerate(media_faces):
+            declined_by_face[idx] = face.declined_guest_ids
+            emb = l2_normalize(face.embedding)
+            # Deduplicate by guest_id keeping closest centroid if a guest has multiple groups
+            best_by_guest: dict[str, tuple[int, float]] = {}
+            for guest_id, conf_count, centroid in named_groups:
+                d = cosine_distance(emb, centroid)
+                prev = best_by_guest.get(guest_id)
+                if prev is None or d < prev[1]:
+                    best_by_guest[guest_id] = (conf_count, d)
+            ranked = sorted(
+                ((gid, conf, dist) for gid, (conf, dist) in best_by_guest.items()),
+                key=lambda item: item[2],
+            )[:5]
+            named_candidates_by_face[idx] = ranked
+
+        assigned = assign_photo_auto_tags_best_first(
+            named_candidates_by_face=named_candidates_by_face,
+            existing_guest_ids=existing_tags_by_media.get(media_id, set()),
+            declined_by_face=declined_by_face,
+            params=params,
+        )
+        for idx, guest_id in assigned.items():
+            results.append((media_id, guest_id, media_faces[idx].face_id))
+
+    return results
+
+
 def regroup_all_faces(
     faces: Iterable[FaceRecord],
     locked_groups: dict[str, GroupState],

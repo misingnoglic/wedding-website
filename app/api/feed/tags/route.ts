@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { getOptionalSession } from '@/lib/auth'
 import { recordTagNotification } from '@/lib/feedNotifications'
+import { backfillAutoTagsForGuest } from '@/lib/faceAutoTag'
 
 async function refreshFaceGroupStats(groupId: string): Promise<void> {
   const [faceCount, confirmedMedia] = await Promise.all([
@@ -161,6 +162,11 @@ export async function POST(req: Request) {
       actorGuestId: actor?.id ?? null,
       actorGuestName: actor?.name ?? null,
     }).catch(() => {})
+  }
+
+  // Retroactively auto-tag older photos once this guest has enough confirmed faces
+  if (body.faceId) {
+    await backfillAutoTagsForGuest(targetGuest.id).catch(() => {})
   }
 
   return NextResponse.json({

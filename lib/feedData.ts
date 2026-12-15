@@ -33,6 +33,7 @@ export interface FeedFaceItem {
   groupGuestId: string | null
   groupGuestName: string | null
   groupConfirmedCount: number
+  declinedGuestIds: string[]
 }
 
 export interface FeedMediaItem {
@@ -196,10 +197,14 @@ const mediaInclude = {
       groupId: true,
       group: {
         select: {
+          kind: true,
           guestId: true,
           confirmedCount: true,
           guest: { select: { name: true } },
         },
+      },
+      declines: {
+        select: { guestId: true },
       },
     },
   },
@@ -256,18 +261,22 @@ async function hydrateMediaItem(m: RawMediaWithRelations): Promise<FeedMediaItem
       faceId: t.faceId,
       source: t.source,
     })),
-    faces: m.faces.map((f) => ({
-      id: f.id,
-      boxX: f.boxX,
-      boxY: f.boxY,
-      boxW: f.boxW,
-      boxH: f.boxH,
-      state: f.state,
-      groupId: f.groupId,
-      groupGuestId: f.group?.guestId ?? null,
-      groupGuestName: f.group?.guest?.name ?? null,
-      groupConfirmedCount: f.group?.confirmedCount ?? 0,
-    })),
+    faces: m.faces.map((f) => {
+      const isPersonGroup = f.group?.kind === 'person'
+      return {
+        id: f.id,
+        boxX: f.boxX,
+        boxY: f.boxY,
+        boxW: f.boxW,
+        boxH: f.boxH,
+        state: f.state,
+        groupId: f.groupId,
+        groupGuestId: isPersonGroup ? (f.group?.guestId ?? null) : null,
+        groupGuestName: isPersonGroup ? (f.group?.guest?.name ?? null) : null,
+        groupConfirmedCount: isPersonGroup ? (f.group?.confirmedCount ?? 0) : 0,
+        declinedGuestIds: f.declines.map((d) => d.guestId),
+      }
+    }),
   }
 }
 

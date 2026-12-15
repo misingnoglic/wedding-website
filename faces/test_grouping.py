@@ -12,6 +12,7 @@ from grouping import (
     assign_photo_auto_tags_best_first,
     assign_photo_groups_best_first,
     combine_flip_tta,
+    compute_retroactive_auto_tags,
     decide_tag_for_face,
     l2_normalize,
     landmark_geometry_ok,
@@ -560,6 +561,58 @@ class TestGrouping(unittest.TestCase):
             weights=[0.8] * 11,
         )
         self.assertLess(large_grp.p90_distance_to(probe), GroupingParams().complete_link_guard)
+
+    def test_compute_retroactive_auto_tags_backfills_and_respects_guards(self):
+        alice_base = make_vec(501)
+        bob_base = make_vec(502)
+
+        groups = {
+            "g_alice": GroupState(
+                group_id="g_alice",
+                guest_id="guest_alice",
+                confirmed_media_ids={"m1", "m2", "m3"},
+                embeddings=[alice_base],
+                weights=[1.0],
+                confirmed_embeddings=[alice_base],
+            ),
+            "g_bob": GroupState(
+                group_id="g_bob",
+                guest_id="guest_bob",
+                confirmed_media_ids={"m4", "m5"},  # only 2 confirmations -> not eligible yet
+                embeddings=[bob_base],
+                weights=[1.0],
+                confirmed_embeddings=[bob_base],
+            ),
+        }
+
+        faces = [
+            # Eligible older photo face of Alice
+            FaceRecord("f_old_alice", "m_old_1", make_vec(510, alice_base, 0.02), "grouped", quality=0.8),
+            # Seed media face -> must NOT be tagged
+            FaceRecord("f_seed_alice", "m_seed", make_vec(511, alice_base, 0.02), "grouped", quality=0.9),
+            # Declined face -> must NOT be tagged
+            FaceRecord(
+                "f_declined",
+                "m_old_2",
+                make_vec(512, alice_base, 0.02),
+                "grouped",
+                quality=0.8,
+                declined_guest_ids={"guest_alice"},
+            ),
+            # Photo where Alice is already tagged -> must NOT be tagged again
+            FaceRecord("f_already_media", "m_old_3", make_vec(513, alice_base, 0.02), "grouped", quality=0.8),
+            # Bob only has 2 confirmations -> must NOT be auto-tagged
+            FaceRecord("f_old_bob", "m_old_4", make_vec(514, bob_base, 0.02), "grouped", quality=0.8),
+        ]
+
+        out = compute_retroactive_auto_tags(
+            faces=faces,
+            groups=groups,
+            photo_media_ids={"m_old_1", "m_old_2", "m_old_3", "m_old_4"},
+            existing_tags_by_media={"m_old_3": {"guest_alice"}},
+            tagged_face_ids=set(),
+        )
+        self.assertEqual(out, [("m_old_1", "guest_alice", "f_old_alice")])
 
 
 if __name__ == "__main__":

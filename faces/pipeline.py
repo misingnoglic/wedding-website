@@ -37,6 +37,7 @@ from grouping import (
     assign_photo_auto_tags_best_first,
     assign_photo_groups_best_first,
     combine_flip_tta,
+    compute_retroactive_auto_tags,
     cosine_distance,
     l2_normalize,
     merge_multiscale_detections,
@@ -920,5 +921,40 @@ def regroup_all() -> dict:
                    WHERE fg."guestId" IS NULL AND fg.kind = 'person'
                      AND NOT EXISTS (SELECT 1 FROM "Face" f WHERE f."groupId" = fg.id)"""
             )
+
+            # Retroactive auto-tagging: backfill Tag rows for older untagged photo faces
+            # that now match a confirmed guest's centroid within autoTagCutoff & margin.
+            photo_media_ids = {
+                r[0]
+                for r in cur.execute("""SELECT id FROM "Media" WHERE kind = 'photo'""").fetchall()
+            }
+            existing_tags_by_media: dict[str, set[str]] = {}
+            tagged_face_ids: set[str] = set()
+            for mid, gid, fid in cur.execute(
+                """SELECT "mediaId", "guestId", "faceId" FROM "Tag" """
+            ).fetchall():
+                existing_tags_by_media.setdefault(mid, set()).add(gid)
+                if fid:
+                    tagged_face_ids.add(fid)
+
+            retro_tags = compute_retroactive_auto_tags(
+                faces=all_faces,
+                groups=new_groups,
+                photo_media_ids=photo_media_ids,
+                existing_tags_by_media=existing_tags_by_media,
+                tagged_face_ids=tagged_face_ids,
+                params=params,
+            )
+            if retro_tags:
+                cur.executemany(
+                    """INSERT INTO "Tag" (id, "mediaId", "guestId", "faceId", source, "createdAt")
+                       VALUES (%s, %s, %s, %s, 'auto', now())
+                       ON CONFLICT ("mediaId", "guestId") DO NOTHING""",
+                    [(_new_id("tag"), mid, gid, fid) for mid, gid, fid in retro_tags],
+                )
         conn.commit()
-    return {"regroupedFaces": len(all_faces), "groups": len(new_groups)}
+    return {
+        "regroupedFaces": len(all_faces),
+        "groups": len(new_groups),
+        "autoTagged": len(retro_tags),
+    }

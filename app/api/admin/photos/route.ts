@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { canViewAdminSession, isAdminSession } from '@/lib/auth'
 import { signR2ViewUrl } from '@/lib/r2'
+import { backfillAutoTagsForGuest } from '@/lib/faceAutoTag'
 import { enqueueFaceJobs, triggerGlobalRegroup } from '@/lib/faceQueue'
 import { attendingAnyEventWhere } from '@/lib/feedData'
 
@@ -289,6 +290,8 @@ export async function POST(req: Request) {
             "updatedAt" = now()
         WHERE id = ${targetGroupId}
       `
+
+      await backfillAutoTagsForGuest(guestId).catch(() => {})
 
       return NextResponse.json({ ok: true, targetGroupId })
     }
