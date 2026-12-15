@@ -296,7 +296,7 @@ export default function FeedFiltersBar({
               </span>
               {filters.taggedGuestIds.length > 1 && (
                 <span className="text-[11px] font-karla text-zinc-400">
-                  All selected must appear
+                  Matches any selected person
                 </span>
               )}
             </div>

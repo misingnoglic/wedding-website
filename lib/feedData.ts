@@ -348,12 +348,9 @@ export async function loadFeedPosts(options: FeedFilterOptions): Promise<{
     mediaFilters.push({ kind: options.kind })
   }
   if (options.taggedGuestIds && options.taggedGuestIds.length > 0) {
-    // Every selected person must appear in at least one media item of the post
-    // (or in the same photo when filtering by multiple people).
+    // Match media where any of the selected people appear (OR filter).
     mediaFilters.push({
-      AND: options.taggedGuestIds.map((gid) => ({
-        tags: { some: { guestId: gid } },
-      })),
+      tags: { some: { guestId: { in: options.taggedGuestIds } } },
     })
   }
   if (mediaFilters.length > 0) {
@@ -514,9 +511,7 @@ export async function loadGridMedia(options: GridFilterOptions): Promise<{
     where.kind = options.kind
   }
   if (options.taggedGuestIds && options.taggedGuestIds.length > 0) {
-    where.AND = options.taggedGuestIds.map((gid) => ({
-      tags: { some: { guestId: gid } },
-    }))
+    where.tags = { some: { guestId: { in: options.taggedGuestIds } } }
   }
 
   const candidates = await db.media.findMany({
