@@ -24,6 +24,7 @@ import { eventLabel, WEDDING_EVENTS } from '@/lib/feedEvents'
 import { useUploadManager } from '@/app/components/UploadManagerProvider'
 import WhosInThisPanel from './WhosInThisPanel'
 import LightboxModal from './LightboxModal'
+import FeedFiltersBar, { EMPTY_FILTERS, hasActiveFilters, type FeedFilters } from './FeedFiltersBar'
 import { MUX_PLAYER_BRAND_PROPS, MUX_PLAYER_CLEAN_STYLE } from './muxPlayerTheme'
 
 interface PartyGuest {
@@ -88,6 +89,10 @@ export default function FeedClient({
   const [posts, setPosts] = useState<FeedPostItem[]>(initialPosts)
   const [nextCursor, setNextCursor] = useState<string | null>(initialNextCursor)
   const [loadingMore, setLoadingMore] = useState(false)
+  const [filters, setFilters] = useState<FeedFilters>(EMPTY_FILTERS)
+  const [filtering, setFiltering] = useState(false)
+  const filterRequestIdRef = useRef(0)
+  const hasActiveFiltersRef = useRef(false)
   const [viewMode, setViewMode] = useState<'feed' | 'grid'>('feed')
   const [activeGuestId, setActiveGuestId] = useState<string | null>(initialActiveGuestId)
   const [showGuestSwitcher, setShowGuestSwitcher] = useState(false)
@@ -281,6 +286,10 @@ export default function FeedClient({
   }, [lightbox])
 
   useEffect(() => {
+    hasActiveFiltersRef.current = hasActiveFilters(filters)
+  }, [filters])
+
+  useEffect(() => {
     const ids = new Set<string>()
     let newestMs = Date.parse(latestPostAtRef.current) || 0
     let newestIso = latestPostAtRef.current
@@ -318,6 +327,10 @@ export default function FeedClient({
 
     async function pollNow() {
       if (cancelled || document.visibilityState !== 'visible' || inFlight) return
+      if (hasActiveFiltersRef.current) {
+        scheduleNext()
+        return
+      }
       const now = Date.now()
       if (now - lastPollAt < 2000) {
         scheduleNext()
@@ -702,11 +715,42 @@ export default function FeedClient({
     }
   }
 
+  function buildFilterQuery(f: FeedFilters, cursor?: string | null): string {
+    const qs = new URLSearchParams()
+    if (f.event && f.event !== 'ALL') qs.set('event', f.event)
+    if (f.kind !== 'all') qs.set('kind', f.kind)
+    if (f.takenByGuestId) qs.set('takenBy', f.takenByGuestId)
+    if (f.taggedGuestIds.length > 0) qs.set('tagged', f.taggedGuestIds.join(','))
+    if (cursor) qs.set('cursor', cursor)
+    return qs.toString()
+  }
+
+  async function handleFilterChange(next: FeedFilters) {
+    const requestId = ++filterRequestIdRef.current
+    setFilters(next)
+    setPendingNewPosts([])
+    setFiltering(true)
+    try {
+      const qs = buildFilterQuery(next)
+      const res = await fetch(`/api/feed/posts${qs ? `?${qs}` : ''}`, { cache: 'no-store' })
+      if (res.ok && requestId === filterRequestIdRef.current) {
+        const data = (await res.json()) as { posts: FeedPostItem[]; nextCursor: string | null }
+        setPosts(data.posts)
+        setNextCursor(data.nextCursor)
+      }
+    } finally {
+      if (requestId === filterRequestIdRef.current) {
+        setFiltering(false)
+      }
+    }
+  }
+
   async function handleLoadMore() {
     if (!nextCursor || loadingMore) return
     setLoadingMore(true)
     try {
-      const res = await fetch(`/api/feed/posts?cursor=${encodeURIComponent(nextCursor)}`)
+      const qs = buildFilterQuery(filters, nextCursor)
+      const res = await fetch(`/api/feed/posts?${qs}`)
       if (res.ok) {
         const data = (await res.json()) as { posts: FeedPostItem[]; nextCursor: string | null }
         setPosts((prev) => {
@@ -1217,8 +1261,20 @@ export default function FeedClient({
         />
       )}
 
+      {/* Filters, Search by person & Photos of me */}
+      <FeedFiltersBar
+        filters={filters}
+        onChange={handleFilterChange}
+        activeGuestId={activeGuest?.id ?? null}
+        guestDirectory={guestDirectory}
+      />
+
+      {filtering && (
+        <p className="text-center font-karla text-xs text-zinc-400">Updating feed…</p>
+      )}
+
       {/* Pinned posts row (up to 3) */}
-      {pinnedPosts.length > 0 && (
+      {pinnedPosts.length > 0 && !hasActiveFilters(filters) && (
         <div className="space-y-2.5">
           <p className="text-xs font-sans uppercase tracking-widest text-zinc-400">Pinned</p>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -1264,12 +1320,28 @@ export default function FeedClient({
 
       {/* Empty state */}
       {posts.length === 0 ? (
-        <div className="text-center py-16 bg-white/70 rounded-2xl border border-zinc-200/70">
-          <p className="font-sans text-xl text-black mb-1">No photos yet</p>
-          <p className="font-karla text-sm text-zinc-500">
-            Be the first to share a moment from the weekend!
-          </p>
-        </div>
+        hasActiveFilters(filters) ? (
+          <div className="text-center py-14 px-6 bg-white/70 rounded-2xl border border-zinc-200/70 space-y-3">
+            <p className="font-sans text-xl text-black">No matching posts</p>
+            <p className="font-karla text-sm text-zinc-500">
+              Try removing a filter or searching for someone else.
+            </p>
+            <button
+              type="button"
+              onClick={() => handleFilterChange(EMPTY_FILTERS)}
+              className="inline-flex items-center px-4 py-2 rounded-full bg-black text-white text-xs font-karla font-medium hover:bg-zinc-800 transition-colors cursor-pointer"
+            >
+              Clear filters
+            </button>
+          </div>
+        ) : (
+          <div className="text-center py-16 bg-white/70 rounded-2xl border border-zinc-200/70">
+            <p className="font-sans text-xl text-black mb-1">No photos yet</p>
+            <p className="font-karla text-sm text-zinc-500">
+              Be the first to share a moment from the weekend!
+            </p>
+          </div>
+        )
       ) : viewMode === 'grid' ? (
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
           {allGridMedia.map(({ post, media, mediaIndex }) => (
