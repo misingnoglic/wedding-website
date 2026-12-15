@@ -1200,7 +1200,7 @@ export default function FeedClient({
                 <button
                   type="button"
                   onClick={() => cameraInputRef.current?.click()}
-                  disabled={isPublishingDraft || submittingText || draftItems.length >= 50}
+                  disabled={isPublishingDraft || submittingText || draftItems.length >= 250}
                   className="inline-flex items-center gap-1 text-xs text-sage font-medium hover:underline cursor-pointer disabled:opacity-50"
                 >
                   <Camera className="w-3.5 h-3.5" strokeWidth={1.75} />
@@ -1209,7 +1209,7 @@ export default function FeedClient({
                 <button
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
-                  disabled={isPublishingDraft || submittingText || draftItems.length >= 50}
+                  disabled={isPublishingDraft || submittingText || draftItems.length >= 250}
                   className="text-xs text-sage font-medium hover:underline cursor-pointer disabled:opacity-50"
                 >
                   {draftItems.length === 0 ? '+ Add photos & videos' : '+ Add more'}
