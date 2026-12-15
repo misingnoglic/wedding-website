@@ -39,6 +39,7 @@ from grouping import (
     combine_flip_tta,
     compute_retroactive_auto_tags,
     cosine_distance,
+    find_same_photo_duplicate_faces,
     l2_normalize,
     merge_multiscale_detections,
     regroup_all_faces,
@@ -571,7 +572,7 @@ def process_media(media_id: str) -> dict:
 
                 # Locked faces & groups already present in this photo
                 locked_rows = cur.execute(
-                    """SELECT "groupId", "boxX", "boxY", "boxW", "boxH"
+                    """SELECT "groupId", "boxX", "boxY", "boxW", "boxH", embedding::text
                        FROM "Face"
                        WHERE "mediaId" = %s AND "isLocked" = true""",
                     (media_id,),
@@ -580,6 +581,7 @@ def process_media(media_id: str) -> dict:
                 locked_boxes = [
                     (float(r[1]), float(r[2]), float(r[3]), float(r[4])) for r in locked_rows
                 ]
+                locked_embeddings = [_from_pgvec(r[5]) for r in locked_rows if r[5] is not None]
                 existing_guest_ids = {
                     r[0]
                     for r in cur.execute(
@@ -595,6 +597,7 @@ def process_media(media_id: str) -> dict:
                 extracted.sort(key=lambda item: (item[5] == "grouped", item[3]), reverse=True)
 
                 prepared_faces = []
+                emb_by_face: dict[int, np.ndarray] = {}
                 for norm_box, norm_lm, det_score, quality, reason, state, emb in extracted:
                     # Preserve already-locked faces on reprocess without creating duplicate boxes
                     if any(_box_iou(norm_box, lb) >= 0.5 for lb in locked_boxes):
@@ -606,8 +609,11 @@ def process_media(media_id: str) -> dict:
                             declined_guest_ids |= prev_declines
 
                     vec_str = _to_pgvec(emb) if emb is not None and state != "dismissed" else None
+                    face_idx = len(prepared_faces)
+                    if emb is not None and state != "dismissed":
+                        emb_by_face[face_idx] = emb
                     prepared_faces.append(
-                        (
+                        [
                             _new_id("face"),
                             norm_box,
                             norm_lm,
@@ -617,8 +623,21 @@ def process_media(media_id: str) -> dict:
                             state,
                             vec_str,
                             declined_guest_ids,
-                        )
+                        ]
                     )
+
+                # Suppress duplicate panels of the same person in photobooth strips / collages
+                # (keeps the locked or highest-quality face per person and dismisses repeats).
+                duplicate_face_idxs = find_same_photo_duplicate_faces(
+                    embeddings_by_face=emb_by_face,
+                    quality_by_face={idx: float(pf[4]) for idx, pf in enumerate(prepared_faces)},
+                    locked_embeddings=locked_embeddings,
+                    cutoff=params.same_photo_duplicate_cutoff,
+                )
+                for dup_idx in duplicate_face_idxs:
+                    prepared_faces[dup_idx][5] = "duplicate_in_photo"
+                    prepared_faces[dup_idx][6] = "dismissed"
+                    prepared_faces[dup_idx][7] = None
 
                 group_candidates_by_face: dict[int, list[tuple[str, str | None, float]]] = {}
                 named_candidates_by_face: dict[int, list[tuple[str, int, float]]] = {}

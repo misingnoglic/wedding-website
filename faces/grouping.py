@@ -237,6 +237,7 @@ class GroupingParams:
     ask_band_top: float = 0.58
     second_best_margin: float = 0.06  # if two named guests are within 0.06, ask instead of auto-tag
     confirmations_needed: int = 3
+    same_photo_duplicate_cutoff: float = 0.40  # suppress duplicate panels in photobooth strips/collages
 
 
 @dataclass
@@ -262,12 +263,10 @@ def assign_face_to_group(
 
     best_gid: str | None = None
     best_dist = 2.0
+    closest_same_photo_dist = 2.0
 
     for gid, grp in groups.items():
         if grp.kind != "person":
-            continue
-        # Hard rule: one person never appears twice in the same photo
-        if face.media_id in grp.media_ids:
             continue
         # Respect explicit "not this person" declines
         if grp.guest_id and grp.guest_id in face.declined_guest_ids:
@@ -281,6 +280,13 @@ def assign_face_to_group(
         if dist >= cutoff:
             continue
 
+        # Hard rule: one person never appears twice in the same photo; track the closest
+        # same-photo match so we never promote a #2/#3 runner-up group over it.
+        if face.media_id in grp.media_ids:
+            if dist < closest_same_photo_dist:
+                closest_same_photo_dist = dist
+            continue
+
         # Complete-linkage guard (P90): prevents chaining in unnamed clusters while
         # tolerating a single noisy/outlier face; named groups are already anchored.
         if not grp.guest_id and grp.p90_distance_to(emb) > params.complete_link_guard:
@@ -289,6 +295,9 @@ def assign_face_to_group(
         if dist < best_dist:
             best_dist = dist
             best_gid = gid
+
+    if best_gid is not None and closest_same_photo_dist < best_dist:
+        best_gid = None
 
     if best_gid is not None:
         grp = groups[best_gid]
@@ -390,6 +399,35 @@ def decide_tag_for_face(
     )
 
 
+def find_same_photo_duplicate_faces(
+    embeddings_by_face: dict[int, np.ndarray],
+    quality_by_face: dict[int, float],
+    locked_embeddings: list[np.ndarray] | None = None,
+    cutoff: float = 0.40,
+) -> set[int]:
+    """Identify duplicate appearances of the same person within a single photo (e.g. photobooth strips).
+
+    Any face within `cutoff` cosine distance of a locked face or a higher-quality face in
+    the same photo is flagged as a duplicate so only one representative face per person is
+    grouped/tagged and the remaining panels stay silent.
+    """
+    duplicates: set[int] = set()
+    kept_embs: list[np.ndarray] = [l2_normalize(e) for e in (locked_embeddings or [])]
+
+    ordered = sorted(
+        embeddings_by_face.keys(),
+        key=lambda idx: float(quality_by_face.get(idx, 0.0)),
+        reverse=True,
+    )
+    for idx in ordered:
+        emb = l2_normalize(embeddings_by_face[idx])
+        if any(cosine_distance(emb, ke) < cutoff for ke in kept_embs):
+            duplicates.add(idx)
+        else:
+            kept_embs.append(emb)
+    return duplicates
+
+
 def assign_photo_groups_best_first(
     candidates_by_face: dict[int, list[tuple[str, str | None, float]]],
     used_group_ids: set[str],
@@ -402,6 +440,10 @@ def assign_photo_groups_best_first(
     Solves the sibling-steals-group bug: if two faces in the same photo both fall within
     the grouping cutoff of a person's centroid, the closer face always claims that group
     first, preventing a higher-quality lookalike/sibling from stealing it.
+
+    Also prevents runner-up promotion: if a face's closest non-declined group/guest is
+    already claimed in the same photo (e.g. a second photobooth panel of the same person),
+    we do not fall through to a #2/#3 lookalike group.
     """
     edges: list[tuple[float, int, str, str | None]] = []
     for face_idx, candidates in candidates_by_face.items():
@@ -410,18 +452,17 @@ def assign_photo_groups_best_first(
     edges.sort(key=lambda e: e[0])
 
     assigned: dict[int, str] = {}
+    blocked_by_same_photo: set[int] = set()
     claimed_groups = set(used_group_ids)
     claimed_guests = set(existing_guest_ids)
 
     for _dist, face_idx, gid, guest_id in edges:
-        if face_idx in assigned:
+        if face_idx in assigned or face_idx in blocked_by_same_photo:
             continue
-        if gid in claimed_groups:
+        if guest_id and guest_id in declined_by_face.get(face_idx, ()):
             continue
-        if guest_id and (
-            guest_id in claimed_guests
-            or guest_id in declined_by_face.get(face_idx, ())
-        ):
+        if gid in claimed_groups or (guest_id and guest_id in claimed_guests):
+            blocked_by_same_photo.add(face_idx)
             continue
         # Skip complete-link guard for already-named groups (anchored to a guest).
         if not guest_id and not complete_link_ok(face_idx, gid):
@@ -583,6 +624,9 @@ def regroup_all_faces(
 
     # Pass 1: best-match-first against pre-existing locked/named groups so closer faces
     # claim their group before a higher-quality sibling in the same photo can steal it.
+    # Include same-photo edges in the sort so a face whose #1 match is already in the photo
+    # is blocked from falling through to a #2/#3 runner-up group.
+    blocked_face_ids: set[str] = set()
     if groups and unlocked:
         locked_edges: list[tuple[float, int, str]] = []
         for idx, face in enumerate(unlocked):
@@ -594,8 +638,6 @@ def regroup_all_faces(
             for gid, group in groups.items():
                 if group.kind != "person" or not group.embeddings:
                     continue
-                if face.media_id in group.media_ids:
-                    continue
                 if group.guest_id and group.guest_id in face.declined_guest_ids:
                     continue
                 c = group.centroid()
@@ -606,14 +648,17 @@ def regroup_all_faces(
                     locked_edges.append((d, idx, gid))
 
         locked_edges.sort(key=lambda e: e[0])
+        blocked_by_same_photo: set[int] = set()
         for _d, idx, gid in locked_edges:
             face = unlocked[idx]
-            if face.group_id is not None:
+            if face.group_id is not None or idx in blocked_by_same_photo:
                 continue
             group = groups[gid]
-            if face.media_id in group.media_ids:
-                continue
             if group.guest_id and group.guest_id in face.declined_guest_ids:
+                continue
+            if face.media_id in group.media_ids:
+                blocked_by_same_photo.add(idx)
+                blocked_face_ids.add(face.face_id)
                 continue
             # Re-check distance against live centroid + complete-link guard
             cutoff = (
@@ -675,6 +720,11 @@ def regroup_all_faces(
             for fid in a.face_ids
             if fid in face_by_id
         ):
+            return False
+        # Never merge a face that was blocked by a closer same-photo group into a runner-up named group
+        if a.guest_id and not b.guest_id and any(fid in blocked_face_ids for fid in b.face_ids):
+            return False
+        if b.guest_id and not a.guest_id and any(fid in blocked_face_ids for fid in a.face_ids):
             return False
         return True
 

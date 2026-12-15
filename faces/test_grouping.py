@@ -14,6 +14,7 @@ from grouping import (
     combine_flip_tta,
     compute_retroactive_auto_tags,
     decide_tag_for_face,
+    find_same_photo_duplicate_faces,
     l2_normalize,
     landmark_geometry_ok,
     merge_multiscale_detections,
@@ -613,6 +614,99 @@ class TestGrouping(unittest.TestCase):
             tagged_face_ids=set(),
         )
         self.assertEqual(out, [("m_old_1", "guest_alice", "f_old_alice")])
+
+    def test_assign_photo_groups_never_promotes_runner_up_when_best_claimed(self):
+        # Photobooth strip: Face 0 and Face 1 are both Celine. Face 0 claims g_celine
+        # (d=0.20). Face 1's #1 match is also g_celine (d=0.45), with runner-up g_shelly
+        # (d=0.52). Face 1 must NOT fall through to g_shelly.
+        assigned = assign_photo_groups_best_first(
+            candidates_by_face={
+                0: [("g_celine", "guest_celine", 0.20)],
+                1: [("g_celine", "guest_celine", 0.45), ("g_shelly", "guest_shelly", 0.52)],
+            },
+            used_group_ids=set(),
+            existing_guest_ids=set(),
+            declined_by_face={0: set(), 1: set()},
+            complete_link_ok=lambda _fidx, _gid: True,
+        )
+        self.assertEqual(assigned, {0: "g_celine"})
+
+    def test_find_same_photo_duplicate_faces_suppresses_triptych_keeps_siblings(self):
+        # Construct two orthogonal unit vectors to control exact cosine distances
+        u = np.zeros(512, dtype=np.float32)
+        u[0] = 1.0
+        v = np.zeros(512, dtype=np.float32)
+        v[1] = 1.0
+        w = np.zeros(512, dtype=np.float32)
+        w[2] = 1.0
+
+        # Panel 1 & Panel 2 of same person: cos = 0.78 -> dist = 0.22 (< 0.40)
+        p1 = u
+        p2 = l2_normalize(0.78 * u + np.sqrt(1 - 0.78**2) * v)
+        # Sibling: cos = 0.53 -> dist = 0.47 (> 0.40)
+        sibling = l2_normalize(0.53 * u + np.sqrt(1 - 0.53**2) * w)
+
+        dups = find_same_photo_duplicate_faces(
+            embeddings_by_face={0: p1, 1: p2, 2: sibling},
+            quality_by_face={0: 0.9, 1: 0.7, 2: 0.8},
+            cutoff=0.40,
+        )
+        # Lower-quality duplicate panel (1) is suppressed; panel 0 and sibling (2) are kept
+        self.assertEqual(dups, {1})
+
+        # If p1 is already locked, even a higher-quality unlocked duplicate panel is suppressed
+        dups_locked = find_same_photo_duplicate_faces(
+            embeddings_by_face={1: p2, 2: sibling},
+            quality_by_face={1: 0.95, 2: 0.8},
+            locked_embeddings=[p1],
+            cutoff=0.40,
+        )
+        self.assertEqual(dups_locked, {1})
+
+    def test_regroup_never_promotes_runner_up_when_best_claimed_in_same_photo(self):
+        u = np.zeros(512, dtype=np.float32)
+        u[0] = 1.0
+        v = np.zeros(512, dtype=np.float32)
+        v[1] = 1.0
+
+        # g_celine at u; face2 is closer to celine (dist ~0.29) than to shelly (dist ~0.46 < 0.54)
+        celine_emb = u
+        shelly_emb = l2_normalize(-0.2 * u + np.sqrt(1 - 0.04) * v)
+        face2_emb = l2_normalize(0.71 * u + 0.70 * v)
+
+        locked_groups = {
+            "g_celine": GroupState(
+                group_id="g_celine",
+                guest_id="guest_celine",
+                kind="person",
+                face_ids=["f_lock_c"],
+                media_ids={"m_seed_c"},
+                embeddings=[celine_emb],
+                weights=[1.0],
+                confirmed_embeddings=[celine_emb],
+                confirmed_media_ids={"m_seed_c"},
+            ),
+            "g_shelly": GroupState(
+                group_id="g_shelly",
+                guest_id="guest_shelly",
+                kind="person",
+                face_ids=["f_lock_s"],
+                media_ids={"m_seed_s"},
+                embeddings=[shelly_emb],
+                weights=[1.0],
+                confirmed_embeddings=[shelly_emb],
+                confirmed_media_ids={"m_seed_s"},
+            ),
+        }
+        faces = [
+            FaceRecord(face_id="f1", media_id="m_strip", embedding=celine_emb, state="grouped", quality=0.9),
+            FaceRecord(face_id="f2", media_id="m_strip", embedding=face2_emb, state="grouped", quality=0.8),
+        ]
+        groups = regroup_all_faces(faces, locked_groups, params=GroupingParams())
+        self.assertEqual(faces[0].group_id, "g_celine")
+        # f2 must NOT be placed into g_shelly
+        self.assertNotEqual(faces[1].group_id, "g_shelly")
+        self.assertNotIn("f2", groups["g_shelly"].face_ids)
 
 
 if __name__ == "__main__":
