@@ -250,15 +250,15 @@ def _check_complete_link_pgvector(
     gid: str,
     params: GroupingParams,
 ) -> bool:
-    """Verify max distance against all members of a candidate FaceGroup."""
-    max_row = cur.execute(
-        """SELECT max(embedding <=> %s::vector)
+    """Verify 90th-percentile distance against members of a candidate FaceGroup."""
+    p90_row = cur.execute(
+        """SELECT percentile_cont(0.9) WITHIN GROUP (ORDER BY embedding <=> %s::vector)
            FROM "Face"
            WHERE "groupId" = %s AND embedding IS NOT NULL AND "modelName" = %s""",
         (vec_str, gid, MODEL_NAME),
     ).fetchone()
-    max_d = float(max_row[0]) if max_row and max_row[0] is not None else 0.0
-    return max_d <= params.complete_link_guard
+    p90_d = float(p90_row[0]) if p90_row and p90_row[0] is not None else 0.0
+    return p90_d <= params.complete_link_guard
 
 
 def _query_named_candidates_pgvector(

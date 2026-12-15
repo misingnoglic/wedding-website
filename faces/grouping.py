@@ -219,6 +219,12 @@ class GroupState:
             return 2.0
         return max(cosine_distance(emb, e) for e in self.embeddings)
 
+    def p90_distance_to(self, emb: np.ndarray) -> float:
+        if not self.embeddings:
+            return 2.0
+        dists = [cosine_distance(emb, e) for e in self.embeddings]
+        return float(np.percentile(dists, 90))
+
 
 @dataclass
 class GroupingParams:
@@ -275,8 +281,9 @@ def assign_face_to_group(
         if dist >= cutoff:
             continue
 
-        # Complete-linkage guard: reject chaining if this face is very far from existing members
-        if grp.max_distance_to(emb) > params.complete_link_guard:
+        # Complete-linkage guard (P90): prevents chaining in unnamed clusters while
+        # tolerating a single noisy/outlier face; named groups are already anchored.
+        if not grp.guest_id and grp.p90_distance_to(emb) > params.complete_link_guard:
             continue
 
         if dist < best_dist:
@@ -416,7 +423,8 @@ def assign_photo_groups_best_first(
             or guest_id in declined_by_face.get(face_idx, ())
         ):
             continue
-        if not complete_link_ok(face_idx, gid):
+        # Skip complete-link guard for already-named groups (anchored to a guest).
+        if not guest_id and not complete_link_ok(face_idx, gid):
             continue
         assigned[face_idx] = gid
         claimed_groups.add(gid)
@@ -543,8 +551,7 @@ def regroup_all_faces(
             c = group.centroid()
             if c is None or cosine_distance(face.embedding, c) >= cutoff:
                 continue
-            max_d = max(cosine_distance(face.embedding, e) for e in group.embeddings)
-            if max_d > params.complete_link_guard:
+            if not group.guest_id and group.p90_distance_to(face.embedding) > params.complete_link_guard:
                 continue
             group.face_ids.append(face.face_id)
             group.media_ids.add(face.media_id)

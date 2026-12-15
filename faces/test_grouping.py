@@ -501,6 +501,66 @@ class TestGrouping(unittest.TestCase):
         self.assertAlmostEqual(merged[0][2], 0.944, places=3)
         self.assertAlmostEqual(merged[1][2], 0.86, places=3)
 
+    def test_named_group_ignores_single_outlier_seed_under_complete_link(self):
+        # Even if a named group contains a single distant/blurry seed photo (> 0.68 away),
+        # a new face clearly matching the person's centroid should still join their group.
+        base = make_vec(301)
+        outlier = make_vec(999)  # orthogonal (~1.0 cosine distance from base)
+        locked_named = GroupState(
+            group_id="g_christa",
+            guest_id="guest_christa",
+            confirmed_media_ids={"seed1", "seed2", "seed3", "seed_bad"},
+            face_ids=["s1", "s2", "s3", "s_bad"],
+            media_ids={"seed1", "seed2", "seed3", "seed_bad"},
+            embeddings=[
+                make_vec(302, base, 0.015),
+                make_vec(303, base, 0.015),
+                make_vec(304, base, 0.015),
+                outlier,
+            ],
+            weights=[0.8, 0.8, 0.8, 0.6],
+            confirmed_embeddings=[
+                make_vec(302, base, 0.015),
+                make_vec(303, base, 0.015),
+                make_vec(304, base, 0.015),
+                outlier,
+            ],
+        )
+        new_face = FaceRecord("f_new", "wedding_1", make_vec(305, base, 0.015), "grouped", quality=0.7)
+        # Online assign_face_to_group
+        gid, _ = assign_face_to_group(new_face, {"g_christa": locked_named})
+        self.assertEqual(gid, "g_christa")
+
+        # Global regroup_all_faces
+        new_face_2 = FaceRecord("f_new2", "wedding_2", make_vec(306, base, 0.015), "grouped", quality=0.7)
+        regroup_all_faces([new_face_2], {"g_christa": locked_named})
+        self.assertEqual(new_face_2.group_id, "g_christa")
+
+    def test_unnamed_group_p90_tolerates_single_outlier_but_blocks_small_cluster_chaining(self):
+        base = make_vec(401)
+        outlier = make_vec(888)  # ~1.0 distance from base
+        # Small unnamed group (2 faces: 1 base, 1 outlier): P90 is ~0.9 > 0.68 -> blocks
+        small_grp = GroupState(
+            group_id="u_small",
+            face_ids=["a", "b"],
+            media_ids={"m1", "m2"},
+            embeddings=[base, outlier],
+            weights=[0.8, 0.8],
+        )
+        probe = make_vec(402, base, 0.015)
+        self.assertGreater(small_grp.p90_distance_to(probe), GroupingParams().complete_link_guard)
+
+        # Larger unnamed group (11 faces: 10 near base, 1 outlier): P90 ignores the single outlier
+        large_embs = [make_vec(410 + i, base, 0.015) for i in range(10)] + [outlier]
+        large_grp = GroupState(
+            group_id="u_large",
+            face_ids=[f"f{i}" for i in range(11)],
+            media_ids={f"m{i}" for i in range(11)},
+            embeddings=large_embs,
+            weights=[0.8] * 11,
+        )
+        self.assertLess(large_grp.p90_distance_to(probe), GroupingParams().complete_link_guard)
+
 
 if __name__ == "__main__":
     unittest.main()
