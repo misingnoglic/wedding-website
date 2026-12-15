@@ -7,13 +7,13 @@ import { usePathname } from "next/navigation";
 import { useInstallState } from "@/lib/installPromptStore";
 
 const links = [
-    { href: "/", label: "Home" },
+    { href: "/feed", label: "Feed" },
+    { href: "/home", label: "Home" },
     { href: "/rsvp", label: "RSVP" },
     { href: "/travel", label: "Travel" },
     { href: "/itinerary", label: "Itinerary" },
     { href: "/recommendations", label: "Recommendations" },
     { href: "/faq", label: "FAQ" },
-    { href: "/feed", label: "Feed" },
     { href: "/registry", label: "Registry" },
     { href: "/contact", label: "Contact" },
     { href: "/account", label: "Account" },
@@ -75,7 +75,7 @@ export default function Header() {
         <header className="w-full bg-white/90 backdrop-blur-sm border-b border-zinc-200 relative z-50">
             <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
                 <div className="flex flex-col items-center py-8">
-                    <Link href="/" className="mb-2 hover:opacity-80 transition-opacity">
+                    <Link href="/feed" className="mb-2 hover:opacity-80 transition-opacity">
                         <Image
                             src="/ac-logo.png"
                             alt="Arya & Christa Monogram"
@@ -84,7 +84,7 @@ export default function Header() {
                             className="w-12 h-auto object-contain"
                         />
                     </Link>
-                    <Link href="/" className="text-4xl md:text-5xl font-sans tracking-wide mb-2 hover:text-sage transition-colors duration-300">
+                    <Link href="/feed" className="text-4xl md:text-5xl font-sans tracking-wide mb-2 hover:text-sage transition-colors duration-300">
                         Arya & Christa
                     </Link>
                     <p className="text-sm md:text-base font-karla tracking-wider uppercase text-zinc-500 text-center">

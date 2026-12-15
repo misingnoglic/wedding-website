@@ -5,7 +5,7 @@ export default function manifest(): MetadataRoute.Manifest {
         name: 'Arya & Christa Wedding',
         short_name: 'A & C Wedding',
         description: 'December 12, 2026 at The Cape in Cabo San Lucas',
-        start_url: '/',
+        start_url: '/feed',
         display: 'standalone',
         background_color: '#ffffff',
         theme_color: '#ffffff',

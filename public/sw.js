@@ -1,8 +1,8 @@
-const CACHE_NAME = 'ac-wedding-offline-v3';
+const CACHE_NAME = 'ac-wedding-offline-v4';
 const IS_LOCALHOST =
   self.location.hostname === 'localhost' || self.location.hostname === '127.0.0.1';
 const PRECACHE_URLS = ['/currency', '/ac-logo.png', '/icon-192x192.png'];
-const OFFLINE_CACHEABLE_ROUTES = new Set(['/', '/currency', '/travel', '/faq', '/itinerary', '/recommendations']);
+const OFFLINE_CACHEABLE_ROUTES = new Set(['/home', '/currency', '/travel', '/faq', '/itinerary', '/recommendations']);
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();

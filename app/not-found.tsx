@@ -42,10 +42,10 @@ export default function NotFound() {
 
       <div className="flex flex-col sm:flex-row gap-4 sm:gap-6 mb-12 w-full sm:w-auto justify-center">
         <Link
-          href="/"
+          href="/feed"
           className="px-8 py-4 bg-black text-white font-sans tracking-wide uppercase text-sm hover:bg-sage transition-colors duration-300"
         >
-          Back to Home
+          Back to Photo Feed
         </Link>
         <Link
           href="/rsvp"
