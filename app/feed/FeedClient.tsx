@@ -931,6 +931,32 @@ export default function FeedClient({
     }
   }
 
+  const loadMoreSentinelRef = useRef<HTMLDivElement>(null)
+  const loadMoreCallbackRef = useRef<() => void>(() => {})
+  useEffect(() => {
+    loadMoreCallbackRef.current = viewMode === 'grid' ? handleLoadMoreGrid : handleLoadMore
+  })
+
+  const hasMoreItems = viewMode === 'grid' ? Boolean(gridNextCursor) : Boolean(nextCursor)
+  const isLoadingMore = viewMode === 'grid' ? loadingGridMore : loadingMore
+
+  useEffect(() => {
+    if (!hasMoreItems || isLoadingMore || filtering) return
+    const el = loadMoreSentinelRef.current
+    if (!el || typeof IntersectionObserver === 'undefined') return
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          loadMoreCallbackRef.current()
+        }
+      },
+      { rootMargin: '400px 0px' }
+    )
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [hasMoreItems, isLoadingMore, filtering, viewMode, gridNextCursor, nextCursor])
+
   function openGridLightbox(index: number) {
     const clicked = gridItems[index]
     if (!clicked) return
@@ -2129,32 +2155,17 @@ export default function FeedClient({
         </div>
       )}
 
-      {/* Load more */}
-      {viewMode === 'grid'
-        ? gridNextCursor && (
-            <div className="text-center pt-2">
-              <button
-                type="button"
-                onClick={handleLoadMoreGrid}
-                disabled={loadingGridMore}
-                className="px-6 py-2.5 rounded-full bg-white border border-zinc-200 hover:border-sage font-karla text-sm text-zinc-700 cursor-pointer disabled:opacity-50"
-              >
-                {loadingGridMore ? 'Loading...' : 'Load more photos'}
-              </button>
-            </div>
-          )
-        : nextCursor && (
-            <div className="text-center pt-2">
-              <button
-                type="button"
-                onClick={handleLoadMore}
-                disabled={loadingMore}
-                className="px-6 py-2.5 rounded-full bg-white border border-zinc-200 hover:border-sage font-karla text-sm text-zinc-700 cursor-pointer disabled:opacity-50"
-              >
-                {loadingMore ? 'Loading...' : 'Load more posts'}
-              </button>
+      {/* Infinite scroll sentinel */}
+      {hasMoreItems && (
+        <div ref={loadMoreSentinelRef} className="flex justify-center py-4">
+          {isLoadingMore && (
+            <div className="inline-flex items-center gap-2 text-xs font-karla text-zinc-400">
+              <span className="w-4 h-4 rounded-full border-2 border-zinc-300 border-t-zinc-600 animate-spin" />
+              <span>Loading more…</span>
             </div>
           )}
+        </div>
+      )}
 
       {/* Lightbox modal (Embla carousel with swipe, keyboard, tagging, and Share/Save) */}
       {lightbox && (
