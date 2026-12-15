@@ -3,7 +3,7 @@ import { after } from 'next/server'
 import { Redis } from '@upstash/redis'
 import { db } from '@/lib/db'
 import { getOptionalSession, getOptionalSessionIdentity } from '@/lib/auth'
-import { loadFeedPosts } from '@/lib/feedData'
+import { loadFeedPosts, type FeedSort } from '@/lib/feedData'
 import { guessWeddingEvent, isWeddingEvent } from '@/lib/feedEvents'
 import { enqueueFaceJobs } from '@/lib/faceQueue'
 import { parseAndVerifyUploadTicket, type VerifiedUploadTicket } from '@/lib/uploadTicket'
@@ -48,8 +48,14 @@ export async function GET(req: Request) {
   const sourceParam = searchParams.get('source')
   const takenByGuestId = searchParams.get('takenBy')
   const taggedParam = searchParams.get('tagged')
+  const sortParam = searchParams.get('sort')
   const cursor = searchParams.get('cursor')
   const limit = Number.parseInt(searchParams.get('limit') || '24', 10)
+
+  const validSorts: FeedSort[] = ['posted_desc', 'posted_asc', 'taken_desc', 'taken_asc']
+  const sort: FeedSort = validSorts.includes(sortParam as FeedSort)
+    ? (sortParam as FeedSort)
+    : 'posted_desc'
 
   const taggedGuestIds = taggedParam
     ? taggedParam
@@ -68,6 +74,7 @@ export async function GET(req: Request) {
     source: sourceParam === 'guest' || sourceParam === 'professional' ? sourceParam : null,
     takenByGuestId,
     taggedGuestIds,
+    sort,
     since: hasValidSince ? sinceDate : null,
     cursor,
     limit: Number.isNaN(limit) ? 24 : limit,

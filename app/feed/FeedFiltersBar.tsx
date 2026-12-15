@@ -1,8 +1,8 @@
 'use client'
 
 import { useMemo, useRef, useState } from 'react'
-import { Search, SlidersHorizontal, User, Users, X } from 'lucide-react'
-import type { GuestDirectoryItem } from '@/lib/feedData'
+import { ArrowUpDown, Search, SlidersHorizontal, User, Users, X } from 'lucide-react'
+import type { FeedSort, GridSort, GuestDirectoryItem } from '@/lib/feedData'
 import { eventLabel, WEDDING_EVENTS } from '@/lib/feedEvents'
 
 export interface FeedFilters {
@@ -28,16 +28,44 @@ export function hasActiveFilters(filters: FeedFilters): boolean {
   )
 }
 
+const FEED_SORT_OPTIONS: Array<{ value: FeedSort; label: string }> = [
+  { value: 'posted_desc', label: 'Date posted (newest)' },
+  { value: 'posted_asc', label: 'Date posted (oldest)' },
+  { value: 'taken_desc', label: 'Date taken (newest)' },
+  { value: 'taken_asc', label: 'Date taken (oldest)' },
+]
+
+const GRID_SORT_OPTIONS: Array<{ value: GridSort; label: string }> = [
+  { value: 'posted_desc', label: 'Date posted (newest)' },
+  { value: 'posted_asc', label: 'Date posted (oldest)' },
+  { value: 'taken_desc', label: 'Date taken (newest)' },
+  { value: 'taken_asc', label: 'Date taken (oldest)' },
+  { value: 'people_desc', label: 'People (most)' },
+  { value: 'people_asc', label: 'People (fewest)' },
+]
+
 export default function FeedFiltersBar({
   filters,
   onChange,
+  viewMode,
+  feedSort,
+  gridSort,
+  onFeedSortChange,
+  onGridSortChange,
   activeGuestId,
   guestDirectory,
+  gridTotalCount,
 }: {
   filters: FeedFilters
   onChange: (next: FeedFilters) => void
+  viewMode: 'feed' | 'grid'
+  feedSort: FeedSort
+  gridSort: GridSort
+  onFeedSortChange: (next: FeedSort) => void
+  onGridSortChange: (next: GridSort) => void
   activeGuestId: string | null
   guestDirectory: GuestDirectoryItem[]
+  gridTotalCount: number | null
 }) {
   const [expanded, setExpanded] = useState(false)
   const [personQuery, setPersonQuery] = useState('')
@@ -95,7 +123,7 @@ export default function FeedFiltersBar({
 
   return (
     <div className="space-y-3">
-      {/* Quick filter pills */}
+      {/* Quick filter pills + Sort */}
       <div className="flex flex-wrap items-center gap-2">
         {activeGuestId && (
           <button
@@ -163,6 +191,46 @@ export default function FeedFiltersBar({
             <span>Clear</span>
           </button>
         )}
+
+        {/* Sort selector */}
+        <div className="sm:ml-auto flex items-center gap-2">
+          {viewMode === 'grid' && gridTotalCount !== null && (
+            <span className="text-xs font-karla text-zinc-400">
+              {gridTotalCount} {gridTotalCount === 1 ? 'item' : 'items'}
+            </span>
+          )}
+          <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white border border-zinc-200 hover:border-sage text-xs font-karla text-zinc-700 transition-colors">
+            <ArrowUpDown className="w-3.5 h-3.5 text-zinc-400 shrink-0" strokeWidth={1.75} />
+            <span className="sr-only">Sort by</span>
+            {viewMode === 'grid' ? (
+              <select
+                value={gridSort}
+                onChange={(e) => onGridSortChange(e.target.value as GridSort)}
+                aria-label="Sort grid"
+                className="bg-transparent text-xs font-karla text-zinc-700 focus:outline-none cursor-pointer pr-1"
+              >
+                {GRID_SORT_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <select
+                value={feedSort}
+                onChange={(e) => onFeedSortChange(e.target.value as FeedSort)}
+                aria-label="Sort feed"
+                className="bg-transparent text-xs font-karla text-zinc-700 focus:outline-none cursor-pointer pr-1"
+              >
+                {FEED_SORT_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            )}
+          </label>
+        </div>
       </div>
 
       {/* Active filter chips when collapsed */}
@@ -302,7 +370,7 @@ export default function FeedFiltersBar({
             </div>
           </div>
 
-          {/* Event, Type, Taken by */}
+          {/* Event, Type, Posted by */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-zinc-100">
             <label className="block space-y-1">
               <span className="text-[11px] font-karla uppercase tracking-wider text-zinc-500">

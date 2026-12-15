@@ -19,7 +19,15 @@ import {
   Trash2,
   X,
 } from 'lucide-react'
-import type { FeedMediaItem, FeedPostItem, FeedTagItem, GuestDirectoryItem } from '@/lib/feedData'
+import type {
+  FeedMediaItem,
+  FeedPostItem,
+  FeedSort,
+  FeedTagItem,
+  GridMediaItem,
+  GridSort,
+  GuestDirectoryItem,
+} from '@/lib/feedData'
 import { eventLabel, WEDDING_EVENTS } from '@/lib/feedEvents'
 import { useUploadManager } from '@/app/components/UploadManagerProvider'
 import WhosInThisPanel from './WhosInThisPanel'
@@ -57,6 +65,46 @@ function formatDate(iso: string | null): string {
   }
 }
 
+function formatTime(iso: string): string {
+  try {
+    return new Intl.DateTimeFormat('en-US', {
+      hour: 'numeric',
+      minute: '2-digit',
+    }).format(new Date(iso))
+  } catch {
+    return ''
+  }
+}
+
+function formatTakenRange(media: FeedMediaItem[]): string | null {
+  const dates = media
+    .map((m) => (m.takenAt ? new Date(m.takenAt) : null))
+    .filter((d): d is Date => Boolean(d && !Number.isNaN(d.getTime())))
+  if (dates.length === 0) return null
+
+  let minDate = dates[0]
+  let maxDate = dates[0]
+  for (const d of dates) {
+    if (d.getTime() < minDate.getTime()) minDate = d
+    if (d.getTime() > maxDate.getTime()) maxDate = d
+  }
+
+  if (maxDate.getTime() - minDate.getTime() < 60_000) {
+    return formatDate(minDate.toISOString())
+  }
+
+  const sameDay =
+    minDate.getFullYear() === maxDate.getFullYear() &&
+    minDate.getMonth() === maxDate.getMonth() &&
+    minDate.getDate() === maxDate.getDate()
+
+  if (sameDay) {
+    return `${formatDate(minDate.toISOString())} – ${formatTime(maxDate.toISOString())}`
+  }
+
+  return `${formatDate(minDate.toISOString())} – ${formatDate(maxDate.toISOString())}`
+}
+
 function pauseOtherVideos(activeEl: EventTarget | null) {
   if (typeof document === 'undefined') return
   document.querySelectorAll('mux-player').forEach((el) => {
@@ -90,9 +138,18 @@ export default function FeedClient({
   const [nextCursor, setNextCursor] = useState<string | null>(initialNextCursor)
   const [loadingMore, setLoadingMore] = useState(false)
   const [filters, setFilters] = useState<FeedFilters>(EMPTY_FILTERS)
+  const [feedSort, setFeedSort] = useState<FeedSort>('posted_desc')
+  const [gridSort, setGridSort] = useState<GridSort>('posted_desc')
   const [filtering, setFiltering] = useState(false)
   const filterRequestIdRef = useRef(0)
-  const hasActiveFiltersRef = useRef(false)
+  const gridRequestIdRef = useRef(0)
+  const pausePollingRef = useRef(false)
+  const feedDirtyRef = useRef(false)
+  const gridDirtyRef = useRef(true)
+  const [gridItems, setGridItems] = useState<GridMediaItem[]>([])
+  const [gridNextCursor, setGridNextCursor] = useState<string | null>(null)
+  const [gridTotalCount, setGridTotalCount] = useState<number | null>(null)
+  const [loadingGridMore, setLoadingGridMore] = useState(false)
   const [viewMode, setViewMode] = useState<'feed' | 'grid'>('feed')
   const [activeGuestId, setActiveGuestId] = useState<string | null>(initialActiveGuestId)
   const [showGuestSwitcher, setShowGuestSwitcher] = useState(false)
@@ -138,7 +195,11 @@ export default function FeedClient({
   const cameraInputRef = useRef<HTMLInputElement>(null)
 
   // Lightbox state
-  const [lightbox, setLightbox] = useState<{ post: FeedPostItem; mediaIndex: number } | null>(null)
+  const [lightbox, setLightbox] = useState<{
+    post: FeedPostItem
+    mediaIndex: number
+    itemPosters?: string[]
+  } | null>(null)
   const [savingMedia, setSavingMedia] = useState(false)
   const [recentUploadMediaIds, setRecentUploadMediaIds] = useState<string[]>([])
   const [dismissedTagPrompt, setDismissedTagPrompt] = useState(false)
@@ -252,7 +313,7 @@ export default function FeedClient({
 
   // Refresh a post's faces/tags when opening the lightbox on a freshly uploaded photo
   // whose client state still has faces: [] from before background face detection finished.
-  const lightboxPostId = lightbox?.post.id ?? null
+  const lightboxPostId = lightbox && !lightbox.itemPosters ? lightbox.post.id : null
   const lightboxNeedsFaces = Boolean(
     lightbox?.post.media.some((m) => m.kind !== 'video' && m.faces.length === 0)
   )
@@ -286,8 +347,9 @@ export default function FeedClient({
   }, [lightbox])
 
   useEffect(() => {
-    hasActiveFiltersRef.current = hasActiveFilters(filters)
-  }, [filters])
+    pausePollingRef.current =
+      hasActiveFilters(filters) || feedSort !== 'posted_desc' || viewMode === 'grid'
+  }, [filters, feedSort, viewMode])
 
   useEffect(() => {
     const ids = new Set<string>()
@@ -327,7 +389,7 @@ export default function FeedClient({
 
     async function pollNow() {
       if (cancelled || document.visibilityState !== 'visible' || inFlight) return
-      if (hasActiveFiltersRef.current) {
+      if (pausePollingRef.current) {
         scheduleNext()
         return
       }
@@ -505,6 +567,7 @@ export default function FeedClient({
       postedByGuestId: activeGuest.id,
       onPostCreated: (newPost, mediaIds) => {
         setPosts((prev) => [newPost, ...prev.filter((p) => p.id !== newPost.id)])
+        gridDirtyRef.current = true
         setRecentUploadMediaIds(mediaIds)
         setDismissedTagPrompt(false)
       },
@@ -715,23 +778,27 @@ export default function FeedClient({
     }
   }
 
-  function buildFilterQuery(f: FeedFilters, cursor?: string | null): string {
+  function buildFilterQuery(
+    f: FeedFilters,
+    sort?: string | null,
+    cursor?: string | null
+  ): string {
     const qs = new URLSearchParams()
     if (f.event && f.event !== 'ALL') qs.set('event', f.event)
     if (f.kind !== 'all') qs.set('kind', f.kind)
     if (f.takenByGuestId) qs.set('takenBy', f.takenByGuestId)
     if (f.taggedGuestIds.length > 0) qs.set('tagged', f.taggedGuestIds.join(','))
+    if (sort && sort !== 'posted_desc') qs.set('sort', sort)
     if (cursor) qs.set('cursor', cursor)
     return qs.toString()
   }
 
-  async function handleFilterChange(next: FeedFilters) {
+  async function fetchFeed(nextFilters: FeedFilters, nextSort: FeedSort) {
     const requestId = ++filterRequestIdRef.current
-    setFilters(next)
-    setPendingNewPosts([])
+    feedDirtyRef.current = false
     setFiltering(true)
     try {
-      const qs = buildFilterQuery(next)
+      const qs = buildFilterQuery(nextFilters, nextSort)
       const res = await fetch(`/api/feed/posts${qs ? `?${qs}` : ''}`, { cache: 'no-store' })
       if (res.ok && requestId === filterRequestIdRef.current) {
         const data = (await res.json()) as { posts: FeedPostItem[]; nextCursor: string | null }
@@ -745,11 +812,73 @@ export default function FeedClient({
     }
   }
 
+  async function fetchGrid(nextFilters: FeedFilters, nextSort: GridSort) {
+    const requestId = ++gridRequestIdRef.current
+    gridDirtyRef.current = false
+    setFiltering(true)
+    try {
+      const qs = buildFilterQuery(nextFilters, nextSort)
+      const res = await fetch(`/api/feed/media${qs ? `?${qs}` : ''}`, { cache: 'no-store' })
+      if (res.ok && requestId === gridRequestIdRef.current) {
+        const data = (await res.json()) as {
+          items: GridMediaItem[]
+          nextCursor: string | null
+          totalCount: number
+        }
+        setGridItems(data.items)
+        setGridNextCursor(data.nextCursor)
+        setGridTotalCount(data.totalCount)
+      }
+    } finally {
+      if (requestId === gridRequestIdRef.current) {
+        setFiltering(false)
+      }
+    }
+  }
+
+  function handleViewModeChange(nextMode: 'feed' | 'grid') {
+    if (nextMode === viewMode) return
+    setViewMode(nextMode)
+    if (nextMode === 'grid' && gridDirtyRef.current) {
+      fetchGrid(filters, gridSort)
+    } else if (nextMode === 'feed' && feedDirtyRef.current) {
+      fetchFeed(filters, feedSort)
+    }
+  }
+
+  async function handleFilterChange(next: FeedFilters) {
+    const addedPerson = next.taggedGuestIds.length > filters.taggedGuestIds.length
+    const targetMode: 'feed' | 'grid' = addedPerson ? 'grid' : viewMode
+    if (targetMode !== viewMode) {
+      setViewMode(targetMode)
+    }
+    setFilters(next)
+    setPendingNewPosts([])
+    if (targetMode === 'grid') {
+      feedDirtyRef.current = true
+      await fetchGrid(next, gridSort)
+    } else {
+      gridDirtyRef.current = true
+      await fetchFeed(next, feedSort)
+    }
+  }
+
+  async function handleFeedSortChange(nextSort: FeedSort) {
+    setFeedSort(nextSort)
+    setPendingNewPosts([])
+    await fetchFeed(filters, nextSort)
+  }
+
+  async function handleGridSortChange(nextSort: GridSort) {
+    setGridSort(nextSort)
+    await fetchGrid(filters, nextSort)
+  }
+
   async function handleLoadMore() {
     if (!nextCursor || loadingMore) return
     setLoadingMore(true)
     try {
-      const qs = buildFilterQuery(filters, nextCursor)
+      const qs = buildFilterQuery(filters, feedSort, nextCursor)
       const res = await fetch(`/api/feed/posts?${qs}`)
       if (res.ok) {
         const data = (await res.json()) as { posts: FeedPostItem[]; nextCursor: string | null }
@@ -764,12 +893,62 @@ export default function FeedClient({
     }
   }
 
+  async function handleLoadMoreGrid() {
+    if (!gridNextCursor || loadingGridMore) return
+    setLoadingGridMore(true)
+    try {
+      const qs = buildFilterQuery(filters, gridSort, gridNextCursor)
+      const res = await fetch(`/api/feed/media?${qs}`)
+      if (res.ok) {
+        const data = (await res.json()) as {
+          items: GridMediaItem[]
+          nextCursor: string | null
+          totalCount: number
+        }
+        setGridItems((prev) => {
+          const seen = new Set(prev.map((i) => i.media.id))
+          return [...prev, ...data.items.filter((i) => !seen.has(i.media.id))]
+        })
+        setGridNextCursor(data.nextCursor)
+        setGridTotalCount(data.totalCount)
+      }
+    } finally {
+      setLoadingGridMore(false)
+    }
+  }
+
+  function openGridLightbox(index: number) {
+    const clicked = gridItems[index]
+    if (!clicked) return
+    const syntheticPost: FeedPostItem = {
+      id: `grid-${clicked.media.id}`,
+      postedByGuestId: '',
+      postedByName: clicked.postedByName,
+      postedByProfileUrl: null,
+      caption: clicked.postCaption,
+      event: clicked.postEvent,
+      isProfessional: false,
+      photographerCredit: null,
+      pinnedAt: null,
+      createdAt: clicked.postCreatedAt,
+      canEdit: false,
+      likeCount: 0,
+      likedByMe: false,
+      likedBy: [],
+      media: gridItems.map((g) => g.media),
+      comments: [],
+    }
+    setLightbox({
+      post: syntheticPost,
+      mediaIndex: index,
+      itemPosters: gridItems.map((g) => g.postedByName),
+    })
+  }
+
   function handleTagAdded(mediaId: string, tag: FeedTagItem) {
-    const updatePost = (p: FeedPostItem): FeedPostItem => ({
-      ...p,
-      media: p.media.map((m) =>
-        m.id === mediaId
-          ? {
+    const updateMedia = (m: FeedMediaItem): FeedMediaItem =>
+      m.id === mediaId
+        ? {
             ...m,
             tags: [
               ...m.tags.filter(
@@ -778,21 +957,45 @@ export default function FeedClient({
               tag,
             ],
           }
-          : m
-      ),
+        : m
+    const updatePost = (p: FeedPostItem): FeedPostItem => ({
+      ...p,
+      media: p.media.map(updateMedia),
     })
     setPosts((prev) => prev.map(updatePost))
+    setGridItems((prev) =>
+      prev.map((item) => {
+        if (item.media.id !== mediaId) return item
+        const updated = updateMedia(item.media)
+        return {
+          ...item,
+          media: updated,
+          peopleCount: Math.max(updated.faces.length, updated.tags.length),
+        }
+      })
+    )
     setLightbox((prev) => (prev ? { ...prev, post: updatePost(prev.post) } : null))
   }
 
   function handleTagRemoved(mediaId: string, guestId: string) {
+    const updateMedia = (m: FeedMediaItem): FeedMediaItem =>
+      m.id === mediaId ? { ...m, tags: m.tags.filter((t) => t.guestId !== guestId) } : m
     const updatePost = (p: FeedPostItem): FeedPostItem => ({
       ...p,
-      media: p.media.map((m) =>
-        m.id === mediaId ? { ...m, tags: m.tags.filter((t) => t.guestId !== guestId) } : m
-      ),
+      media: p.media.map(updateMedia),
     })
     setPosts((prev) => prev.map(updatePost))
+    setGridItems((prev) =>
+      prev.map((item) => {
+        if (item.media.id !== mediaId) return item
+        const updated = updateMedia(item.media)
+        return {
+          ...item,
+          media: updated,
+          peopleCount: Math.max(updated.faces.length, updated.tags.length),
+        }
+      })
+    )
     setLightbox((prev) => (prev ? { ...prev, post: updatePost(prev.post) } : null))
   }
 
@@ -824,11 +1027,6 @@ export default function FeedClient({
 
   // Keep guestDirectory referenced for Epic 5/7 tagger & filter extensions
   const totalKnownGuests = guestDirectory.length
-
-  const allGridMedia: Array<{ post: FeedPostItem; media: FeedMediaItem; mediaIndex: number }> =
-    posts.flatMap((post) =>
-      post.media.map((media, mediaIndex) => ({ post, media, mediaIndex }))
-    )
 
   return (
     <div className="space-y-8" data-guest-count={totalKnownGuests}>
@@ -884,7 +1082,7 @@ export default function FeedClient({
           <div className="inline-flex rounded-full bg-white border border-zinc-200 p-0.5 text-xs font-karla">
             <button
               type="button"
-              onClick={() => setViewMode('feed')}
+              onClick={() => handleViewModeChange('feed')}
               className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full transition-colors cursor-pointer ${viewMode === 'feed' ? 'bg-black text-white' : 'text-zinc-600 hover:text-black'
                 }`}
             >
@@ -893,7 +1091,7 @@ export default function FeedClient({
             </button>
             <button
               type="button"
-              onClick={() => setViewMode('grid')}
+              onClick={() => handleViewModeChange('grid')}
               className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full transition-colors cursor-pointer ${viewMode === 'grid' ? 'bg-black text-white' : 'text-zinc-600 hover:text-black'
                 }`}
             >
@@ -1261,20 +1459,31 @@ export default function FeedClient({
         />
       )}
 
-      {/* Filters, Search by person & Photos of me */}
+      {/* Filters, Search by person, Photos of me & Sort */}
       <FeedFiltersBar
         filters={filters}
         onChange={handleFilterChange}
+        viewMode={viewMode}
+        feedSort={feedSort}
+        gridSort={gridSort}
+        onFeedSortChange={handleFeedSortChange}
+        onGridSortChange={handleGridSortChange}
         activeGuestId={activeGuest?.id ?? null}
         guestDirectory={guestDirectory}
+        gridTotalCount={gridTotalCount}
       />
 
       {filtering && (
-        <p className="text-center font-karla text-xs text-zinc-400">Updating feed…</p>
+        <p className="text-center font-karla text-xs text-zinc-400">
+          {viewMode === 'grid' ? 'Updating grid…' : 'Updating feed…'}
+        </p>
       )}
 
       {/* Pinned posts row (up to 3) */}
-      {pinnedPosts.length > 0 && !hasActiveFilters(filters) && (
+      {pinnedPosts.length > 0 &&
+        viewMode === 'feed' &&
+        !hasActiveFilters(filters) &&
+        feedSort === 'posted_desc' && (
         <div className="space-y-2.5">
           <p className="text-xs font-sans uppercase tracking-widest text-zinc-400">Pinned</p>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -1318,8 +1527,86 @@ export default function FeedClient({
         </div>
       )}
 
-      {/* Empty state */}
-      {posts.length === 0 ? (
+      {/* Grid or Feed content */}
+      {viewMode === 'grid' ? (
+        gridItems.length === 0 ? (
+          filtering ? (
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+              {Array.from({ length: 6 }).map((_, idx) => (
+                <div
+                  key={idx}
+                  className="aspect-square rounded-xl bg-zinc-100 animate-pulse"
+                />
+              ))}
+            </div>
+          ) : hasActiveFilters(filters) ? (
+            <div className="text-center py-14 px-6 bg-white/70 rounded-2xl border border-zinc-200/70 space-y-3">
+              <p className="font-sans text-xl text-black">No matching photos</p>
+              <p className="font-karla text-sm text-zinc-500">
+                Try removing a filter or searching for someone else.
+              </p>
+              <button
+                type="button"
+                onClick={() => handleFilterChange(EMPTY_FILTERS)}
+                className="inline-flex items-center px-4 py-2 rounded-full bg-black text-white text-xs font-karla font-medium hover:bg-zinc-800 transition-colors cursor-pointer"
+              >
+                Clear filters
+              </button>
+            </div>
+          ) : (
+            <div className="text-center py-16 bg-white/70 rounded-2xl border border-zinc-200/70">
+              <p className="font-sans text-xl text-black mb-1">No photos yet</p>
+              <p className="font-karla text-sm text-zinc-500">
+                Be the first to share a moment from the weekend!
+              </p>
+            </div>
+          )
+        ) : (
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+            {gridItems.map((item, idx) => {
+              const { media } = item
+              const showPeopleBadge =
+                gridSort === 'people_desc' || gridSort === 'people_asc'
+              return (
+                <button
+                  key={media.id}
+                  type="button"
+                  onClick={() => openGridLightbox(idx)}
+                  className="aspect-square rounded-xl overflow-hidden bg-zinc-100 relative group cursor-pointer"
+                >
+                  {media.thumbUrl ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={media.thumbUrl}
+                      alt={item.postCaption || 'Wedding photo'}
+                      loading="lazy"
+                      className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
+                    />
+                  ) : (
+                    <div className="w-full h-full flex items-center justify-center text-xs font-karla text-zinc-400">
+                      Processing...
+                    </div>
+                  )}
+                  {media.kind === 'video' && (
+                    <span className="absolute top-1.5 right-1.5 px-2 py-0.5 rounded-full bg-black/65 text-white text-[10px] font-karla uppercase tracking-wider">
+                      Video
+                    </span>
+                  )}
+                  {showPeopleBadge ? (
+                    <span className="absolute bottom-1.5 left-1.5 px-2 py-0.5 rounded-full bg-black/65 text-white text-[11px] font-karla">
+                      {item.peopleCount} {item.peopleCount === 1 ? 'person' : 'people'}
+                    </span>
+                  ) : media.tags.length > 0 ? (
+                    <span className="absolute bottom-1.5 left-1.5 px-2 py-0.5 rounded-full bg-black/60 text-white text-[11px] font-karla">
+                      {media.tags.length} tagged
+                    </span>
+                  ) : null}
+                </button>
+              )
+            })}
+          </div>
+        )
+      ) : posts.length === 0 ? (
         hasActiveFilters(filters) ? (
           <div className="text-center py-14 px-6 bg-white/70 rounded-2xl border border-zinc-200/70 space-y-3">
             <p className="font-sans text-xl text-black">No matching posts</p>
@@ -1342,36 +1629,6 @@ export default function FeedClient({
             </p>
           </div>
         )
-      ) : viewMode === 'grid' ? (
-        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-          {allGridMedia.map(({ post, media, mediaIndex }) => (
-            <button
-              key={media.id}
-              type="button"
-              onClick={() => setLightbox({ post, mediaIndex })}
-              className="aspect-square rounded-xl overflow-hidden bg-zinc-100 relative group cursor-pointer"
-            >
-              {media.thumbUrl ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img
-                  src={media.thumbUrl}
-                  alt={post.caption || 'Wedding photo'}
-                  loading="lazy"
-                  className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
-                />
-              ) : (
-                <div className="w-full h-full flex items-center justify-center text-xs font-karla text-zinc-400">
-                  Processing...
-                </div>
-              )}
-              {media.tags.length > 0 && (
-                <span className="absolute bottom-1.5 left-1.5 px-2 py-0.5 rounded-full bg-black/60 text-white text-[11px] font-karla">
-                  {media.tags.length} tagged
-                </span>
-              )}
-            </button>
-          ))}
-        </div>
       ) : (
         <div className="space-y-6">
           {posts.map((post) => (
@@ -1413,12 +1670,24 @@ export default function FeedClient({
                         </span>
                       )}
                     </div>
-                    <Link
-                      href={`/feed/posts/${post.id}`}
-                      className="font-karla text-xs text-zinc-400 hover:text-sage transition-colors inline-block"
-                    >
-                      {formatDate(post.media[0]?.takenAt ?? post.createdAt)}
-                    </Link>
+                    <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 font-karla text-xs text-zinc-400">
+                      <Link
+                        href={`/feed/posts/${post.id}`}
+                        className="hover:text-sage transition-colors"
+                      >
+                        Posted {formatDate(post.createdAt)}
+                      </Link>
+                      {(() => {
+                        const takenRange = formatTakenRange(post.media)
+                        if (!takenRange) return null
+                        return (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span>Taken {takenRange}</span>
+                          </>
+                        )
+                      })()}
+                    </div>
                   </div>
                 </div>
 
@@ -1818,18 +2087,31 @@ export default function FeedClient({
       )}
 
       {/* Load more */}
-      {nextCursor && (
-        <div className="text-center pt-2">
-          <button
-            type="button"
-            onClick={handleLoadMore}
-            disabled={loadingMore}
-            className="px-6 py-2.5 rounded-full bg-white border border-zinc-200 hover:border-sage font-karla text-sm text-zinc-700 cursor-pointer disabled:opacity-50"
-          >
-            {loadingMore ? 'Loading...' : 'Load more photos'}
-          </button>
-        </div>
-      )}
+      {viewMode === 'grid'
+        ? gridNextCursor && (
+            <div className="text-center pt-2">
+              <button
+                type="button"
+                onClick={handleLoadMoreGrid}
+                disabled={loadingGridMore}
+                className="px-6 py-2.5 rounded-full bg-white border border-zinc-200 hover:border-sage font-karla text-sm text-zinc-700 cursor-pointer disabled:opacity-50"
+              >
+                {loadingGridMore ? 'Loading...' : 'Load more photos'}
+              </button>
+            </div>
+          )
+        : nextCursor && (
+            <div className="text-center pt-2">
+              <button
+                type="button"
+                onClick={handleLoadMore}
+                disabled={loadingMore}
+                className="px-6 py-2.5 rounded-full bg-white border border-zinc-200 hover:border-sage font-karla text-sm text-zinc-700 cursor-pointer disabled:opacity-50"
+              >
+                {loadingMore ? 'Loading...' : 'Load more posts'}
+              </button>
+            </div>
+          )}
 
       {/* Lightbox modal (Embla carousel with swipe, keyboard, tagging, and Share/Save) */}
       {lightbox && (
@@ -1837,6 +2119,7 @@ export default function FeedClient({
           key={lightbox.post.id}
           post={lightbox.post}
           initialIndex={lightbox.mediaIndex}
+          itemPosters={lightbox.itemPosters}
           guestDirectory={guestDirectory}
           savingMedia={savingMedia}
           onClose={() => setLightbox(null)}

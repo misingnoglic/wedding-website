@@ -23,6 +23,7 @@ function pauseAllLightboxVideos() {
 export default function LightboxModal({
   post,
   initialIndex,
+  itemPosters,
   guestDirectory,
   savingMedia,
   onClose,
@@ -32,6 +33,7 @@ export default function LightboxModal({
 }: {
   post: FeedPostItem
   initialIndex: number
+  itemPosters?: string[]
   guestDirectory: GuestDirectoryItem[]
   savingMedia: boolean
   onClose: () => void
@@ -107,7 +109,7 @@ export default function LightboxModal({
       >
         <div className="w-full flex items-center justify-between text-white font-karla text-sm">
           <span>
-            {post.postedByName} · {currentIndex + 1} / {post.media.length}
+            {itemPosters?.[currentIndex] ?? post.postedByName} · {currentIndex + 1} / {post.media.length}
           </span>
           <div className="flex items-center gap-3">
             {activeMedia?.fullUrl && (
