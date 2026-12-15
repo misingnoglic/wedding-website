@@ -51,7 +51,9 @@ interface FeedClientProps {
   initialUnreadCount?: number
 }
 
-function formatDate(iso: string | null): string {
+const CABO_TIMEZONE = 'America/Mazatlan'
+
+function formatDate(iso: string | null, timeZone?: string): string {
   if (!iso) return ''
   try {
     return new Intl.DateTimeFormat('en-US', {
@@ -59,21 +61,32 @@ function formatDate(iso: string | null): string {
       day: 'numeric',
       hour: 'numeric',
       minute: '2-digit',
+      ...(timeZone ? { timeZone } : {}),
     }).format(new Date(iso))
   } catch {
     return ''
   }
 }
 
-function formatTime(iso: string): string {
+function formatTime(iso: string, timeZone?: string): string {
   try {
     return new Intl.DateTimeFormat('en-US', {
       hour: 'numeric',
       minute: '2-digit',
+      ...(timeZone ? { timeZone } : {}),
     }).format(new Date(iso))
   } catch {
     return ''
   }
+}
+
+function caboDayKey(d: Date): string {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: CABO_TIMEZONE,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(d)
 }
 
 function formatTakenRange(media: FeedMediaItem[]): string | null {
@@ -90,19 +103,14 @@ function formatTakenRange(media: FeedMediaItem[]): string | null {
   }
 
   if (maxDate.getTime() - minDate.getTime() < 60_000) {
-    return formatDate(minDate.toISOString())
+    return `${formatDate(minDate.toISOString(), CABO_TIMEZONE)} (Cabo)`
   }
 
-  const sameDay =
-    minDate.getFullYear() === maxDate.getFullYear() &&
-    minDate.getMonth() === maxDate.getMonth() &&
-    minDate.getDate() === maxDate.getDate()
-
-  if (sameDay) {
-    return `${formatDate(minDate.toISOString())} – ${formatTime(maxDate.toISOString())}`
+  if (caboDayKey(minDate) === caboDayKey(maxDate)) {
+    return `${formatDate(minDate.toISOString(), CABO_TIMEZONE)} – ${formatTime(maxDate.toISOString(), CABO_TIMEZONE)} (Cabo)`
   }
 
-  return `${formatDate(minDate.toISOString())} – ${formatDate(maxDate.toISOString())}`
+  return `${formatDate(minDate.toISOString(), CABO_TIMEZONE)} – ${formatDate(maxDate.toISOString(), CABO_TIMEZONE)} (Cabo)`
 }
 
 function pauseOtherVideos(activeEl: EventTarget | null) {
