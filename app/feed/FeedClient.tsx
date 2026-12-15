@@ -9,6 +9,7 @@ import {
   Camera,
   Check,
   ChevronDown,
+  ChevronUp,
   Heart,
   ImagePlus,
   LayoutGrid,
@@ -228,6 +229,11 @@ export default function FeedClient({
   const [commentDrafts, setCommentDrafts] = useState<Record<string, string>>({})
   const [submittingComment, setSubmittingComment] = useState<Record<string, boolean>>({})
   const [likeInFlight, setLikeInFlight] = useState<Record<string, boolean>>({})
+  const [expandedPostIds, setExpandedPostIds] = useState<Record<string, boolean>>({})
+
+  function toggleExpandPost(postId: string) {
+    setExpandedPostIds((prev) => ({ ...prev, [postId]: !prev[postId] }))
+  }
   const [expandedLikes, setExpandedLikes] = useState<Record<string, boolean>>({})
 
   // Poll Mux video status with gentle backoff while any visible video is still preparing
@@ -1728,149 +1734,178 @@ export default function FeedClient({
               </div>
 
               {/* Media grid */}
-              {post.media.length > 0 && (
-                <div
-                  className={
-                    post.media.length === 1
-                      ? 'grid grid-cols-1'
-                      : post.media.length === 2
-                        ? 'grid grid-cols-2 gap-0.5'
-                        : 'grid grid-cols-2 sm:grid-cols-3 gap-0.5'
-                  }
-                >
-                  {post.media.slice(0, 6).map((m, idx) => {
-                    const remaining = post.media.length - 6
-                    const showMoreOverlay = idx === 5 && remaining > 0
-                    const src = post.media.length === 1 ? m.displayUrl ?? m.thumbUrl : m.thumbUrl ?? m.displayUrl
+              {post.media.length > 0 && (() => {
+                const isExpanded = Boolean(expandedPostIds[post.id])
+                const visibleMedia = isExpanded ? post.media : post.media.slice(0, 6)
+                const remaining = post.media.length - 6
+                return (
+                  <>
+                    <div
+                      className={
+                        post.media.length === 1
+                          ? 'grid grid-cols-1'
+                          : post.media.length === 2
+                            ? 'grid grid-cols-2 gap-0.5'
+                            : 'grid grid-cols-2 sm:grid-cols-3 gap-0.5'
+                      }
+                    >
+                      {visibleMedia.map((m, idx) => {
+                        const showMoreOverlay = !isExpanded && idx === 5 && remaining > 0
+                        const src = post.media.length === 1 ? m.displayUrl ?? m.thumbUrl : m.thumbUrl ?? m.displayUrl
 
-                    // Inline playable video in feed cards
-                    if (m.kind === 'video') {
-                      if (m.muxStatus === 'ready' && m.muxPlaybackId) {
-                        const isPortrait =
-                          Boolean(m.width && m.height && m.height > m.width)
+                        // Inline playable video in feed cards
+                        if (m.kind === 'video') {
+                          if (m.muxStatus === 'ready' && m.muxPlaybackId) {
+                            const isPortrait =
+                              Boolean(m.width && m.height && m.height > m.width)
+                            return (
+                              <div
+                                key={m.id}
+                                className={`relative overflow-hidden bg-black ${post.media.length === 1
+                                    ? 'w-full max-h-[34rem] flex items-center justify-center'
+                                    : 'aspect-square flex items-center justify-center'
+                                  }`}
+                              >
+                                <MuxPlayer
+                                  {...MUX_PLAYER_BRAND_PROPS}
+                                  playbackId={m.muxPlaybackId}
+                                  tokens={
+                                    m.muxPlaybackToken
+                                      ? {
+                                        playback: m.muxPlaybackToken,
+                                        ...(m.muxThumbToken ? { thumbnail: m.muxThumbToken } : {}),
+                                      }
+                                      : undefined
+                                  }
+                                  poster={m.thumbUrl ?? undefined}
+                                  streamType="on-demand"
+                                  playsInline
+                                  onPlay={(e) => pauseOtherVideos(e.currentTarget)}
+                                  style={
+                                    post.media.length === 1
+                                      ? {
+                                        ...MUX_PLAYER_CLEAN_STYLE,
+                                        width: '100%',
+                                        height: isPortrait ? 'min(75vh, 34rem)' : 'auto',
+                                        maxHeight: '34rem',
+                                        '--media-object-fit': 'contain',
+                                      }
+                                      : {
+                                        ...MUX_PLAYER_CLEAN_STYLE,
+                                        width: '100%',
+                                        height: '100%',
+                                        '--media-object-fit': 'cover',
+                                      }
+                                  }
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => setLightbox({ post, mediaIndex: idx })}
+                                  className="absolute top-2.5 right-2.5 z-10 px-2.5 py-1 rounded-full bg-black/60 hover:bg-black/80 text-white text-[11px] font-karla cursor-pointer backdrop-blur-sm"
+                                >
+                                  Expand
+                                </button>
+                                {showMoreOverlay && (
+                                  <button
+                                    type="button"
+                                    onClick={() => toggleExpandPost(post.id)}
+                                    aria-label={`Show ${remaining} more items`}
+                                    className="absolute inset-0 z-20 bg-black/55 hover:bg-black/65 transition-colors flex items-center justify-center text-white font-sans text-2xl cursor-pointer"
+                                  >
+                                    +{remaining}
+                                  </button>
+                                )}
+                              </div>
+                            )
+                          }
+                          return (
+                            <button
+                              key={m.id}
+                              type="button"
+                              onClick={() =>
+                                showMoreOverlay
+                                  ? toggleExpandPost(post.id)
+                                  : setLightbox({ post, mediaIndex: idx })
+                              }
+                              aria-label={showMoreOverlay ? `Show ${remaining} more items` : undefined}
+                              className={`relative overflow-hidden bg-zinc-900 text-zinc-200 cursor-pointer flex flex-col items-center justify-center gap-2.5 px-4 text-center group ${post.media.length === 1 ? 'w-full h-72' : 'aspect-square'
+                                }`}
+                            >
+                              {m.muxStatus === 'errored' ? (
+                                <span className="text-xs font-karla text-zinc-300">
+                                  Video could not be processed
+                                </span>
+                              ) : (
+                                <>
+                                  <span className="w-6 h-6 rounded-full border-2 border-white/30 border-t-white animate-spin" />
+                                  <span className="text-xs font-karla text-zinc-200">
+                                    Processing video…
+                                  </span>
+                                </>
+                              )}
+                              {showMoreOverlay && (
+                                <div className="absolute inset-0 bg-black/55 group-hover:bg-black/65 transition-colors flex items-center justify-center text-white font-sans text-2xl">
+                                  +{remaining}
+                                </div>
+                              )}
+                            </button>
+                          )
+                        }
+
                         return (
-                          <div
+                          <button
                             key={m.id}
-                            className={`relative overflow-hidden bg-black ${post.media.length === 1
-                                ? 'w-full max-h-[34rem] flex items-center justify-center'
-                                : 'aspect-square flex items-center justify-center'
+                            type="button"
+                            onClick={() =>
+                              showMoreOverlay
+                                ? toggleExpandPost(post.id)
+                                : setLightbox({ post, mediaIndex: idx })
+                            }
+                            aria-label={showMoreOverlay ? `Show ${remaining} more items` : undefined}
+                            className={`relative overflow-hidden bg-zinc-100 cursor-pointer group ${post.media.length === 1 ? 'max-h-[34rem] flex items-center justify-center' : 'aspect-square'
                               }`}
                           >
-                            <MuxPlayer
-                              {...MUX_PLAYER_BRAND_PROPS}
-                              playbackId={m.muxPlaybackId}
-                              tokens={
-                                m.muxPlaybackToken
-                                  ? {
-                                    playback: m.muxPlaybackToken,
-                                    ...(m.muxThumbToken ? { thumbnail: m.muxThumbToken } : {}),
-                                  }
-                                  : undefined
-                              }
-                              poster={m.thumbUrl ?? undefined}
-                              streamType="on-demand"
-                              playsInline
-                              onPlay={(e) => pauseOtherVideos(e.currentTarget)}
-                              style={
-                                post.media.length === 1
-                                  ? {
-                                    ...MUX_PLAYER_CLEAN_STYLE,
-                                    width: '100%',
-                                    height: isPortrait ? 'min(75vh, 34rem)' : 'auto',
-                                    maxHeight: '34rem',
-                                    '--media-object-fit': 'contain',
-                                  }
-                                  : {
-                                    ...MUX_PLAYER_CLEAN_STYLE,
-                                    width: '100%',
-                                    height: '100%',
-                                    '--media-object-fit': 'cover',
-                                  }
-                              }
-                            />
-                            <button
-                              type="button"
-                              onClick={() => setLightbox({ post, mediaIndex: idx })}
-                              className="absolute top-2.5 right-2.5 z-10 px-2.5 py-1 rounded-full bg-black/60 hover:bg-black/80 text-white text-[11px] font-karla cursor-pointer backdrop-blur-sm"
-                            >
-                              Expand
-                            </button>
-                            {showMoreOverlay && (
-                              <button
-                                type="button"
-                                onClick={() => setLightbox({ post, mediaIndex: idx })}
-                                className="absolute inset-0 z-20 bg-black/55 flex items-center justify-center text-white font-sans text-2xl cursor-pointer"
-                              >
-                                +{remaining}
-                              </button>
+                            {src ? (
+                              // eslint-disable-next-line @next/next/no-img-element
+                              <img
+                                src={src}
+                                alt={post.caption || 'Wedding photo'}
+                                loading="lazy"
+                                className={
+                                  post.media.length === 1
+                                    ? 'w-full max-h-[34rem] object-contain bg-zinc-50'
+                                    : 'w-full h-full object-cover'
+                                }
+                              />
+                            ) : (
+                              <div className="w-full h-48 flex items-center justify-center text-xs font-karla text-zinc-400">
+                                Processing...
+                              </div>
                             )}
-                          </div>
+                            {showMoreOverlay && (
+                              <div className="absolute inset-0 bg-black/55 group-hover:bg-black/65 transition-colors flex items-center justify-center text-white font-sans text-2xl">
+                                +{remaining}
+                              </div>
+                            )}
+                          </button>
                         )
-                      }
-                      return (
+                      })}
+                    </div>
+                    {isExpanded && remaining > 0 && (
+                      <div className="border-t border-zinc-100 bg-zinc-50/60 flex justify-center">
                         <button
-                          key={m.id}
                           type="button"
-                          onClick={() => setLightbox({ post, mediaIndex: idx })}
-                          className={`relative overflow-hidden bg-zinc-900 text-zinc-200 cursor-pointer flex flex-col items-center justify-center gap-2.5 px-4 text-center ${post.media.length === 1 ? 'w-full h-72' : 'aspect-square'
-                            }`}
+                          onClick={() => toggleExpandPost(post.id)}
+                          className="w-full py-2 inline-flex items-center justify-center gap-1 text-xs font-karla text-zinc-500 hover:text-black hover:bg-zinc-100/80 transition-colors cursor-pointer"
                         >
-                          {m.muxStatus === 'errored' ? (
-                            <span className="text-xs font-karla text-zinc-300">
-                              Video could not be processed
-                            </span>
-                          ) : (
-                            <>
-                              <span className="w-6 h-6 rounded-full border-2 border-white/30 border-t-white animate-spin" />
-                              <span className="text-xs font-karla text-zinc-200">
-                                Processing video…
-                              </span>
-                            </>
-                          )}
-                          {showMoreOverlay && (
-                            <div className="absolute inset-0 bg-black/55 flex items-center justify-center text-white font-sans text-2xl">
-                              +{remaining}
-                            </div>
-                          )}
+                          <ChevronUp className="w-3.5 h-3.5" strokeWidth={1.75} />
+                          <span>Show fewer</span>
                         </button>
-                      )
-                    }
-
-                    return (
-                      <button
-                        key={m.id}
-                        type="button"
-                        onClick={() => setLightbox({ post, mediaIndex: idx })}
-                        className={`relative overflow-hidden bg-zinc-100 cursor-pointer ${post.media.length === 1 ? 'max-h-[34rem] flex items-center justify-center' : 'aspect-square'
-                          }`}
-                      >
-                        {src ? (
-                          // eslint-disable-next-line @next/next/no-img-element
-                          <img
-                            src={src}
-                            alt={post.caption || 'Wedding photo'}
-                            loading="lazy"
-                            className={
-                              post.media.length === 1
-                                ? 'w-full max-h-[34rem] object-contain bg-zinc-50'
-                                : 'w-full h-full object-cover'
-                            }
-                          />
-                        ) : (
-                          <div className="w-full h-48 flex items-center justify-center text-xs font-karla text-zinc-400">
-                            Processing...
-                          </div>
-                        )}
-                        {showMoreOverlay && (
-                          <div className="absolute inset-0 bg-black/55 flex items-center justify-center text-white font-sans text-2xl">
-                            +{remaining}
-                          </div>
-                        )}
-                      </button>
-                    )
-                  })}
-                </div>
-              )}
+                      </div>
+                    )}
+                  </>
+                )
+              })()}
 
               {/* Inline caption/note editor */}
               {editingPostId === post.id && (
