@@ -16,6 +16,10 @@ export interface AudienceGuest {
   isRehearsalDinnerInvited: boolean
   hasLoggedIn: boolean
   hotelName: string | null
+  picsUploaded?: number
+  partyPicsUploaded?: number
+  picsTagged?: number
+  partyPicsTagged?: number
 }
 
 export interface AudienceItineraryGroup {
@@ -157,15 +161,53 @@ export const PLACEHOLDERS = [
   { token: '{fullName}', description: 'Title and full name (e.g. "Dr. Ana Lopez")' },
   { token: '{familyName}', description: 'Family / party name' },
   { token: '{code}', description: 'Their invite code' },
+  { token: '{picsUploaded}', description: 'Number of photos/videos they uploaded' },
+  { token: '{partyPicsUploaded}', description: 'Number of photos/videos their party uploaded' },
+  { token: '{picsTagged}', description: 'Number of photos/videos they are tagged in' },
+  { token: '{partyPicsTagged}', description: 'Number of photos/videos their party is tagged in' },
 ] as const
+
+function sumByUniqueFamily(
+  guests: AudienceGuest[],
+  pick: (guest: AudienceGuest) => number | undefined
+): number {
+  const seen = new Set<string>()
+  let total = 0
+  for (const guest of guests) {
+    if (seen.has(guest.familyId)) continue
+    seen.add(guest.familyId)
+    total += pick(guest) ?? 0
+  }
+  return total
+}
+
+function countPicsTagged(guests: AudienceGuest[]): number {
+  if (guests.length === 0) return 0
+  if (guests.length === 1) return guests[0].picsTagged ?? 0
+  const sum = guests.reduce((total, g) => total + (g.picsTagged ?? 0), 0)
+  const sameFamily = guests.every((g) => g.familyId === guests[0].familyId)
+  if (sameFamily && guests[0].partyPicsTagged !== undefined) {
+    return Math.min(sum, guests[0].partyPicsTagged)
+  }
+  return sum
+}
 
 export function renderTemplate(template: string, guests: AudienceGuest[]): string {
   const primary = guests[0]
+  const picsUploaded = guests.reduce((total, g) => total + (g.picsUploaded ?? 0), 0)
+  const partyPicsUploaded = sumByUniqueFamily(guests, (g) => g.partyPicsUploaded)
+  const picsTagged = countPicsTagged(guests)
+  const partyPicsTagged = sumByUniqueFamily(guests, (g) => g.partyPicsTagged)
+
   return template
     .replaceAll('{firstName}', joinNames(guests.map((g) => firstName(g.name))))
     .replaceAll('{fullName}', joinNames(guests.map((g) => fullName(g.name, g.title))))
     .replaceAll('{familyName}', primary?.familyName || '')
     .replaceAll('{code}', primary?.familyPassword || '')
+    .replaceAll('{picsUploaded}', String(picsUploaded))
+    .replaceAll('{partyPicsUploaded}', String(partyPicsUploaded))
+    .replaceAll('{picsTagged}', String(picsTagged))
+    .replaceAll('{partyPicsTagged}', String(partyPicsTagged))
 }
 
 /** Placeholders in the text that we don't know how to fill (usually typos) */

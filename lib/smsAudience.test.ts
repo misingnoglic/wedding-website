@@ -109,8 +109,58 @@ test('renderTemplate fills placeholders', () => {
   )
 })
 
+test('renderTemplate fills photo count placeholders', () => {
+  const ana = guest({
+    id: 'a',
+    name: 'Ana Lopez',
+    familyId: 'f1',
+    picsUploaded: 4,
+    partyPicsUploaded: 9,
+    picsTagged: 3,
+    partyPicsTagged: 5,
+  })
+  const ben = guest({
+    id: 'b',
+    name: 'Ben Lopez',
+    familyId: 'f1',
+    picsUploaded: 5,
+    partyPicsUploaded: 9,
+    picsTagged: 4,
+    partyPicsTagged: 5,
+  })
+
+  // Single guest
+  assert.equal(
+    renderTemplate(
+      'Uploaded {picsUploaded} (party {partyPicsUploaded}), tagged in {picsTagged} (party {partyPicsTagged})',
+      [ana]
+    ),
+    'Uploaded 4 (party 9), tagged in 3 (party 5)'
+  )
+
+  // Shared phone in same family: uploads sum, party totals don't double-count, tagged caps at party distinct total
+  assert.equal(
+    renderTemplate(
+      'Uploaded {picsUploaded} (party {partyPicsUploaded}), tagged in {picsTagged} (party {partyPicsTagged})',
+      [ana, ben]
+    ),
+    'Uploaded 9 (party 9), tagged in 5 (party 5)'
+  )
+
+  // Missing counts default to 0
+  assert.equal(
+    renderTemplate('{picsUploaded}/{partyPicsUploaded}/{picsTagged}/{partyPicsTagged}', [guest()]),
+    '0/0/0/0'
+  )
+})
+
 test('findUnknownPlaceholders flags typos', () => {
-  assert.deepEqual(findUnknownPlaceholders('Hi {firstName} {frstName} {code} {frstName}'), ['{frstName}'])
+  assert.deepEqual(
+    findUnknownPlaceholders(
+      'Hi {firstName} {frstName} {code} {picsUploaded} {partyPicsUploaded} {picsTagged} {partyPicsTagged} {frstName}'
+    ),
+    ['{frstName}']
+  )
   assert.deepEqual(findUnknownPlaceholders('No placeholders'), [])
 })
 

@@ -25,6 +25,10 @@ export type Guest = {
   seatRequirement: string | null
   seatingWeight: number | null
   phoneProblem?: string | null // Why texts to this number fail (e.g. a landline); filled in by the admin page
+  picsUploaded?: number
+  partyPicsUploaded?: number
+  picsTagged?: number
+  partyPicsTagged?: number
   createdAt: Date | string
   updatedAt: Date | string
 }

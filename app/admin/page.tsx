@@ -7,6 +7,7 @@ import { getInboxThreads } from '@/lib/inbox'
 import { resolveItineraryGroups } from '@/lib/itinerary'
 import { getPhoneKey } from '@/lib/phone'
 import { getPhoneProblems } from '@/lib/sms'
+import { loadGuestPhotoStats } from '@/lib/smsPhotoStats'
 import { endpointFromColumns } from '@/lib/seating'
 import AdminDashboard from './AdminDashboard'
 
@@ -42,13 +43,17 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
 
   // Flag guests whose number keeps failing so we know to ask for a new one
   // Redact passwords of FULL admin families when viewed by a READ_ONLY admin
-  const phoneProblems = await getPhoneProblems()
+  const [phoneProblems, photoStats] = await Promise.all([getPhoneProblems(), loadGuestPhotoStats()])
   const families = familyRows.map((f) => ({
     ...f,
     password: !canEdit && f.adminRole === 'FULL' ? '' : f.password,
     guests: f.guests.map((g) => ({
       ...g,
       phoneProblem: (g.phoneNumber && phoneProblems.get(getPhoneKey(g.phoneNumber))) || null,
+      picsUploaded: photoStats.picsUploadedByGuest.get(g.id) ?? 0,
+      partyPicsUploaded: photoStats.partyPicsUploadedByFamily.get(f.id) ?? 0,
+      picsTagged: photoStats.picsTaggedByGuest.get(g.id) ?? 0,
+      partyPicsTagged: photoStats.partyPicsTaggedByFamily.get(f.id) ?? 0,
     })),
   }))
 

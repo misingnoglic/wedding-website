@@ -2,6 +2,7 @@ import { db } from '@/lib/db'
 import { getPhoneKey } from '@/lib/phone'
 import { sendSms } from '@/lib/sms'
 import { renderTemplate } from '@/lib/smsAudience'
+import { loadGuestPhotoStats } from '@/lib/smsPhotoStats'
 import { describeSmsError, isFailedStatus, isQueuedStatus, isRetryableError } from '@/lib/smsStatus'
 
 export interface BroadcastSummary {
@@ -45,6 +46,8 @@ export async function sendBroadcastBatch(
     include: { family: true },
   })
   const guestsById = new Map(guests.map((g) => [g.id, g]))
+  const familyIds = [...new Set(guests.map((g) => g.familyId))]
+  const photoStats = await loadGuestPhotoStats({ familyIds })
 
   return Promise.all(
     recipientGuestIds.map(async (ids): Promise<BroadcastRecipientResult> => {
@@ -62,6 +65,10 @@ export async function sendBroadcastBatch(
           familyPassword: g.family.password,
           isRehearsalDinnerInvited: g.family.isRehearsalDinnerInvited,
           hasLoggedIn: g.family.hasLoggedIn,
+          picsUploaded: photoStats.picsUploadedByGuest.get(g.id) ?? 0,
+          partyPicsUploaded: photoStats.partyPicsUploadedByFamily.get(g.familyId) ?? 0,
+          picsTagged: photoStats.picsTaggedByGuest.get(g.id) ?? 0,
+          partyPicsTagged: photoStats.partyPicsTaggedByFamily.get(g.familyId) ?? 0,
         }))
       )
       const result = await sendSms({ to: phone, body, sentByName, broadcastId })
