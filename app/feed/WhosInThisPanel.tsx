@@ -41,7 +41,7 @@ export default function WhosInThisPanel({
   const [answeredFaceIds, setAnsweredFaceIds] = useState<Set<string>>(new Set())
   const [searchByFace, setSearchByFace] = useState<Record<string, string>>({})
 
-  const mediaIdsKey = mediaIds.join(',')
+  const mediaIdsKey = mediaIds.slice(0, 50).join(',') // server reads at most 50; keeps the URL short
 
   useEffect(() => {
     let cancelled = false

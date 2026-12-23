@@ -12,7 +12,7 @@ import { hashFileSha256, preparePhotoForUpload, type PreparedPhoto } from '@/lib
 import type { FeedPostItem } from '@/lib/feedData'
 
 const ORIGINAL_QUALITY_KEY = 'wedding_original_quality'
-const MAX_DRAFT_ITEMS = 250
+const MAX_DRAFT_ITEMS = 1000
 
 export interface UploadedRecord {
   mediaId: string

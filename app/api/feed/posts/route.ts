@@ -131,8 +131,8 @@ export async function POST(req: Request) {
       { status: 400 }
     )
   }
-  if (rawMedia.length > 250) {
-    return NextResponse.json({ error: 'Maximum 250 items per post.' }, { status: 400 })
+  if (rawMedia.length > 1000) {
+    return NextResponse.json({ error: 'Maximum 1000 items per post.' }, { status: 400 })
   }
 
   // Pick posting guest: explicit (must belong to family) → session.guestId → first guest in family

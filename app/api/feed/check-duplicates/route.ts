@@ -10,7 +10,7 @@ export async function POST(req: Request) {
 
   const body = (await req.json().catch(() => null)) as { hashes?: unknown } | null
   const hashes = Array.isArray(body?.hashes)
-    ? body.hashes.filter((h): h is string => typeof h === 'string' && h.length >= 16).slice(0, 200)
+    ? body.hashes.filter((h): h is string => typeof h === 'string' && h.length >= 16).slice(0, 1000)
     : []
 
   if (hashes.length === 0) {
