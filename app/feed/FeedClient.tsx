@@ -123,6 +123,9 @@ function pauseOtherVideos(activeEl: EventTarget | null) {
   })
 }
 
+// Each preview decodes the full-size original, so hundreds at once can run the tab out of memory.
+const MAX_DRAFT_PREVIEWS = 100
+
 export default function FeedClient({
   initialPosts,
   initialNextCursor,
@@ -494,6 +497,9 @@ export default function FeedClient({
     (i) => i.status === 'queued' || i.status === 'preparing' || i.status === 'uploading'
   ).length
   const readyDraftCount = draftItems.filter((i) => i.status === 'ready').length
+  const duplicateDraftCount = draftItems.filter((i) => i.status === 'duplicate').length
+  const failedDraftItems = draftItems.filter((i) => i.status === 'error')
+  const showDraftPreviews = draftItems.length <= MAX_DRAFT_PREVIEWS
 
   async function selectPostingGuest(guestId: string) {
     const previousGuestId = activeGuestId
@@ -1259,7 +1265,7 @@ export default function FeedClient({
             </div>
 
             {/* Live thumbnail preview strip with per-item upload status */}
-            {draftItems.length > 0 && (
+            {draftItems.length > 0 && showDraftPreviews && (
               <div className="flex gap-2.5 overflow-x-auto pb-1">
                 {draftItems.map((item) => {
                   const isBusy =
@@ -1350,6 +1356,45 @@ export default function FeedClient({
                     </div>
                   )
                 })}
+              </div>
+            )}
+
+            {/* Large selections: progress and failures as text, with no image previews */}
+            {!showDraftPreviews && (
+              <div className="space-y-2 font-karla text-xs text-zinc-500">
+                <div className="h-1.5 rounded-full bg-zinc-100 overflow-hidden">
+                  <div
+                    className="h-full bg-sage"
+                    style={{
+                      width: `${((draftItems.length - uploadingDraftCount) / draftItems.length) * 100}%`,
+                    }}
+                  />
+                </div>
+                <p>
+                  Previews are hidden for more than {MAX_DRAFT_PREVIEWS} items. Keep this page open
+                  while they upload.
+                  {duplicateDraftCount > 0 && ` ${duplicateDraftCount} already posted, skipping.`}
+                </p>
+                {failedDraftItems.length > 0 && (
+                  <div className="text-red-600">
+                    <p>{failedDraftItems.length} failed and won&apos;t be posted:</p>
+                    <ul className="max-h-32 overflow-y-auto">
+                      {failedDraftItems.map((item) => (
+                        <li key={item.clientId}>
+                          {item.file.name}: {item.error ?? 'Upload failed'}{' '}
+                          <button
+                            type="button"
+                            onClick={() => removeDraftItem(item.clientId)}
+                            disabled={isPublishingDraft}
+                            className="underline cursor-pointer disabled:opacity-40"
+                          >
+                            Remove
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
               </div>
             )}
 
