@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import FaceCropThumbBox from '@/app/components/FaceCropThumb'
+import ProAlbumTab from './ProAlbumTab'
 
 interface AdminFaceThumb {
   id: string
@@ -70,7 +71,7 @@ interface AdminPhotosData {
   guests: Array<{ id: string; name: string }>
 }
 
-type AdminTab = 'who' | 'seed' | 'unsure' | 'settings' | 'posts'
+type AdminTab = 'who' | 'seed' | 'pro' | 'unsure' | 'settings' | 'posts'
 
 export default function AdminPhotosClient({ canEdit = true }: { canEdit?: boolean }) {
   const [data, setData] = useState<AdminPhotosData | null>(null)
@@ -275,6 +276,7 @@ export default function AdminPhotosClient({ canEdit = true }: { canEdit?: boolea
             [
               ['who', `Who is this? (${data.unnamedGroups.length})`],
               ['seed', `Seed faces (${data.seedPhotos.length})`],
+              ['pro', 'Pro Album'],
               ['unsure', `Unsure (${data.unsureFaces.length})`],
               ['posts', `Posts & Pinning (${data.posts.length})`],
               ['settings', 'Processing & Settings'],
@@ -409,6 +411,11 @@ export default function AdminPhotosClient({ canEdit = true }: { canEdit?: boolea
           )}
         </div>
       )}
+
+      {/* Tab: Pro album. Stays mounted so switching tabs doesn't interrupt an import. */}
+      <div className={tab === 'pro' ? '' : 'hidden'}>
+        <ProAlbumTab canEdit={canEdit} onImported={refresh} />
+      </div>
 
       {/* Tab 2: Seed faces */}
       {tab === 'seed' && (

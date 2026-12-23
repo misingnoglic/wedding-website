@@ -1,18 +1,12 @@
 import { NextResponse } from 'next/server'
 import { after } from 'next/server'
-import { Redis } from '@upstash/redis'
 import { db } from '@/lib/db'
 import { getOptionalSession, getOptionalSessionIdentity } from '@/lib/auth'
 import { loadFeedPosts, type FeedSort } from '@/lib/feedData'
 import { guessWeddingEvent, isWeddingEvent } from '@/lib/feedEvents'
 import { enqueueFaceJobs } from '@/lib/faceQueue'
+import { FEED_LATEST_KEY, feedRedis } from '@/lib/feedLatest'
 import { parseAndVerifyUploadTicket, type VerifiedUploadTicket } from '@/lib/uploadTicket'
-
-const FEED_LATEST_KEY = 'feed:latest_post_at'
-const redisUrl = process.env.UPSTASH_REDIS_REST_URL
-const redisToken = process.env.UPSTASH_REDIS_REST_TOKEN
-const feedRedis =
-  redisUrl && redisToken ? new Redis({ url: redisUrl, token: redisToken }) : null
 
 export async function GET(req: Request) {
   const { searchParams } = new URL(req.url)
