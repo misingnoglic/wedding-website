@@ -2,6 +2,7 @@ import type { Prisma } from '@prisma/client'
 import { db } from '@/lib/db'
 import { signR2ViewUrl } from '@/lib/r2'
 import { signMuxToken } from '@/lib/mux'
+import { peopleMediaWhere, type PeopleFilter } from '@/lib/feedPeopleFilter'
 
 export const attendingAnyEventWhere: Prisma.GuestWhereInput = {
   OR: [
@@ -150,7 +151,7 @@ export interface GridMediaItem {
   media: FeedMediaItem
 }
 
-export interface FeedFilterOptions {
+export interface FeedFilterOptions extends PeopleFilter {
   viewerFamilyId: string
   viewerGuestId: string | null
   viewerIsAdmin: boolean
@@ -159,7 +160,6 @@ export interface FeedFilterOptions {
   kind?: 'photo' | 'video' | null
   source?: 'guest' | 'professional' | null
   takenByGuestId?: string | null
-  taggedGuestIds?: string[]
   sort?: FeedSort
   pinnedOnly?: boolean
   since?: Date | null
@@ -167,12 +167,11 @@ export interface FeedFilterOptions {
   cursor?: string | null
 }
 
-export interface GridFilterOptions {
+export interface GridFilterOptions extends PeopleFilter {
   event?: string | null
   kind?: 'photo' | 'video' | null
   source?: 'guest' | 'professional' | null
   takenByGuestId?: string | null
-  taggedGuestIds?: string[]
   sort?: GridSort
   limit?: number
   cursor?: string | null
@@ -343,15 +342,13 @@ export async function loadFeedPosts(options: FeedFilterOptions): Promise<{
     where.postedByGuestId = options.takenByGuestId
   }
 
-  const mediaFilters: Array<Record<string, unknown>> = []
+  const mediaFilters: Prisma.MediaWhereInput[] = []
   if (options.kind === 'photo' || options.kind === 'video') {
     mediaFilters.push({ kind: options.kind })
   }
-  if (options.taggedGuestIds && options.taggedGuestIds.length > 0) {
-    // Match media where any of the selected people appear (OR filter).
-    mediaFilters.push({
-      tags: { some: { guestId: { in: options.taggedGuestIds } } },
-    })
+  const peopleWhere = peopleMediaWhere(options)
+  if (peopleWhere) {
+    mediaFilters.push(peopleWhere)
   }
   if (mediaFilters.length > 0) {
     where.media = { some: { AND: mediaFilters } }
@@ -510,8 +507,9 @@ export async function loadGridMedia(options: GridFilterOptions): Promise<{
   if (options.kind === 'photo' || options.kind === 'video') {
     where.kind = options.kind
   }
-  if (options.taggedGuestIds && options.taggedGuestIds.length > 0) {
-    where.tags = { some: { guestId: { in: options.taggedGuestIds } } }
+  const peopleWhere = peopleMediaWhere(options)
+  if (peopleWhere) {
+    Object.assign(where, peopleWhere)
   }
 
   const candidates = await db.media.findMany({

@@ -5,6 +5,7 @@ import { db } from '@/lib/db'
 import { getOptionalSession, getOptionalSessionIdentity } from '@/lib/auth'
 import { loadFeedPosts, type FeedSort } from '@/lib/feedData'
 import { guessWeddingEvent, isWeddingEvent } from '@/lib/feedEvents'
+import { parsePeopleFilter } from '@/lib/feedPeopleFilter'
 import { enqueueFaceJobs } from '@/lib/faceQueue'
 import { parseAndVerifyUploadTicket, type VerifiedUploadTicket } from '@/lib/uploadTicket'
 
@@ -47,7 +48,6 @@ export async function GET(req: Request) {
   const kindParam = searchParams.get('kind')
   const sourceParam = searchParams.get('source')
   const takenByGuestId = searchParams.get('takenBy')
-  const taggedParam = searchParams.get('tagged')
   const sortParam = searchParams.get('sort')
   const cursor = searchParams.get('cursor')
   const limit = Number.parseInt(searchParams.get('limit') || '24', 10)
@@ -56,13 +56,6 @@ export async function GET(req: Request) {
   const sort: FeedSort = validSorts.includes(sortParam as FeedSort)
     ? (sortParam as FeedSort)
     : 'posted_desc'
-
-  const taggedGuestIds = taggedParam
-    ? taggedParam
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean)
-    : []
 
   const result = await loadFeedPosts({
     viewerFamilyId: session.family.id,
@@ -73,7 +66,7 @@ export async function GET(req: Request) {
     kind: kindParam === 'photo' || kindParam === 'video' ? kindParam : null,
     source: sourceParam === 'guest' || sourceParam === 'professional' ? sourceParam : null,
     takenByGuestId,
-    taggedGuestIds,
+    ...parsePeopleFilter(searchParams),
     sort,
     since: hasValidSince ? sinceDate : null,
     cursor,

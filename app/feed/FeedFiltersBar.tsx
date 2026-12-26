@@ -1,15 +1,20 @@
 'use client'
 
 import { useMemo, useRef, useState } from 'react'
-import { ArrowUpDown, Search, SlidersHorizontal, User, Users, X } from 'lucide-react'
+import { ArrowUpDown, Search, SlidersHorizontal, Sparkles, User, Users, X } from 'lucide-react'
 import type { FeedSort, GridSort, GuestDirectoryItem } from '@/lib/feedData'
 import { eventLabel, WEDDING_EVENTS } from '@/lib/feedEvents'
+import type { PeopleMatch } from '@/lib/feedPeopleFilter'
 
 export interface FeedFilters {
   event: string
   kind: 'all' | 'photo' | 'video'
   takenByGuestId: string
   taggedGuestIds: string[]
+  /** With several people: photos with any of them, or only photos with all of them */
+  peopleMatch: PeopleMatch
+  /** Only photos where the selected people's faces are clear */
+  clearFacesOnly: boolean
 }
 
 export const EMPTY_FILTERS: FeedFilters = {
@@ -17,7 +22,14 @@ export const EMPTY_FILTERS: FeedFilters = {
   kind: 'all',
   takenByGuestId: '',
   taggedGuestIds: [],
+  peopleMatch: 'any',
+  clearFacesOnly: false,
 }
+
+const PEOPLE_MATCH_OPTIONS: Array<{ value: PeopleMatch; label: string }> = [
+  { value: 'any', label: 'Any of them' },
+  { value: 'all', label: 'All together' },
+]
 
 export function hasActiveFilters(filters: FeedFilters): boolean {
   return (
@@ -100,12 +112,15 @@ export default function FeedFiltersBar({
   }, [guestDirectory, filters.taggedGuestIds, personQuery])
 
   function toggleTaggedGuest(guestId: string) {
-    const exists = filters.taggedGuestIds.includes(guestId)
+    const taggedGuestIds = filters.taggedGuestIds.includes(guestId)
+      ? filters.taggedGuestIds.filter((id) => id !== guestId)
+      : [...filters.taggedGuestIds, guestId]
     onChange({
       ...filters,
-      taggedGuestIds: exists
-        ? filters.taggedGuestIds.filter((id) => id !== guestId)
-        : [...filters.taggedGuestIds, guestId],
+      taggedGuestIds,
+      // These controls are hidden when they don't apply, so don't leave them switched on
+      peopleMatch: taggedGuestIds.length > 1 ? filters.peopleMatch : 'any',
+      clearFacesOnly: taggedGuestIds.length > 0 && filters.clearFacesOnly,
     })
   }
 
@@ -233,6 +248,52 @@ export default function FeedFiltersBar({
         </div>
       </div>
 
+      {/* How to match the selected people */}
+      {filters.taggedGuestIds.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2">
+          {filters.taggedGuestIds.length > 1 && (
+            <div
+              role="group"
+              aria-label="Which photos to show"
+              className="inline-flex rounded-full bg-white border border-zinc-200 p-0.5"
+            >
+              {PEOPLE_MATCH_OPTIONS.map((opt) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  aria-pressed={filters.peopleMatch === opt.value}
+                  onClick={() => {
+                    if (filters.peopleMatch !== opt.value) {
+                      onChange({ ...filters, peopleMatch: opt.value })
+                    }
+                  }}
+                  className={`px-3 py-1 rounded-full text-xs font-karla font-medium transition-colors cursor-pointer ${
+                    filters.peopleMatch === opt.value
+                      ? 'bg-sage text-white'
+                      : 'text-zinc-700 hover:text-black'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          )}
+          <button
+            type="button"
+            aria-pressed={filters.clearFacesOnly}
+            onClick={() => onChange({ ...filters, clearFacesOnly: !filters.clearFacesOnly })}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-karla font-medium transition-colors cursor-pointer ${
+              filters.clearFacesOnly
+                ? 'bg-sage text-white border border-sage'
+                : 'bg-white border border-zinc-200 text-zinc-700 hover:border-sage hover:text-black'
+            }`}
+          >
+            <Sparkles className="w-3.5 h-3.5" strokeWidth={1.75} />
+            <span>Best photos only</span>
+          </button>
+        </div>
+      )}
+
       {/* Active filter chips when collapsed */}
       {anyFilter && !expanded && !isPhotosOfMe && (
         <div className="flex flex-wrap items-center gap-1.5">
@@ -290,16 +351,9 @@ export default function FeedFiltersBar({
         <div className="bg-white/95 rounded-2xl border border-zinc-200/80 shadow-sm p-4 space-y-4">
           {/* Search by person */}
           <div className="space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] font-karla uppercase tracking-wider text-zinc-500">
-                People in photo
-              </span>
-              {filters.taggedGuestIds.length > 1 && (
-                <span className="text-[11px] font-karla text-zinc-400">
-                  Matches any selected person
-                </span>
-              )}
-            </div>
+            <span className="block text-[11px] font-karla uppercase tracking-wider text-zinc-500">
+              People in photo
+            </span>
 
             <div className="relative">
               <Search

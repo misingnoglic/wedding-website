@@ -807,7 +807,11 @@ export default function FeedClient({
     if (f.event && f.event !== 'ALL') qs.set('event', f.event)
     if (f.kind !== 'all') qs.set('kind', f.kind)
     if (f.takenByGuestId) qs.set('takenBy', f.takenByGuestId)
-    if (f.taggedGuestIds.length > 0) qs.set('tagged', f.taggedGuestIds.join(','))
+    if (f.taggedGuestIds.length > 0) {
+      qs.set('tagged', f.taggedGuestIds.join(','))
+      if (f.taggedGuestIds.length > 1 && f.peopleMatch === 'all') qs.set('match', 'all')
+      if (f.clearFacesOnly) qs.set('clear', '1')
+    }
     if (sort && sort !== 'posted_desc') qs.set('sort', sort)
     if (cursor) qs.set('cursor', cursor)
     return qs.toString()
@@ -867,8 +871,12 @@ export default function FeedClient({
   }
 
   async function handleFilterChange(next: FeedFilters) {
-    const addedPerson = next.taggedGuestIds.length > filters.taggedGuestIds.length
-    const targetMode: 'feed' | 'grid' = addedPerson ? 'grid' : viewMode
+    // These pick out single photos, which the feed would bury inside whole posts
+    const narrowedPeople =
+      next.taggedGuestIds.length > filters.taggedGuestIds.length ||
+      (next.peopleMatch === 'all' && filters.peopleMatch !== 'all') ||
+      (next.clearFacesOnly && !filters.clearFacesOnly)
+    const targetMode: 'feed' | 'grid' = narrowedPeople ? 'grid' : viewMode
     if (targetMode !== viewMode) {
       setViewMode(targetMode)
     }

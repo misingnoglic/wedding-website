@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { getOptionalSession } from '@/lib/auth'
 import { loadGridMedia, type GridSort } from '@/lib/feedData'
+import { parsePeopleFilter } from '@/lib/feedPeopleFilter'
 
 const VALID_GRID_SORTS: GridSort[] = [
   'posted_desc',
@@ -22,7 +23,6 @@ export async function GET(req: Request) {
   const kindParam = searchParams.get('kind')
   const sourceParam = searchParams.get('source')
   const takenByGuestId = searchParams.get('takenBy')
-  const taggedParam = searchParams.get('tagged')
   const sortParam = searchParams.get('sort')
   const cursor = searchParams.get('cursor')
   const limit = Number.parseInt(searchParams.get('limit') || '48', 10)
@@ -31,19 +31,12 @@ export async function GET(req: Request) {
     ? (sortParam as GridSort)
     : 'posted_desc'
 
-  const taggedGuestIds = taggedParam
-    ? taggedParam
-        .split(',')
-        .map((s) => s.trim())
-        .filter(Boolean)
-    : []
-
   const result = await loadGridMedia({
     event,
     kind: kindParam === 'photo' || kindParam === 'video' ? kindParam : null,
     source: sourceParam === 'guest' || sourceParam === 'professional' ? sourceParam : null,
     takenByGuestId,
-    taggedGuestIds,
+    ...parsePeopleFilter(searchParams),
     sort,
     cursor,
     limit: Number.isNaN(limit) ? 48 : limit,
