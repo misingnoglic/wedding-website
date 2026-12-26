@@ -184,30 +184,55 @@ def _load_settings(cur) -> GroupingParams:
     )
 
 
+def _acquire_grouping_lock(cur) -> tuple[float, dict[str, int]]:
+    """Take the grouping lock; return (perf_counter at acquisition, wait timings in ms).
+
+    lockWaitMs is measured on the server, from receiving this statement to getting the lock.
+    preLockMs is the rest of the client-side wait: network round trips plus any PgBouncer
+    queueing for a free server connection.
+    """
+    t0 = time.perf_counter()
+    row = cur.execute(
+        """SELECT pg_advisory_xact_lock(%s),
+                  EXTRACT(EPOCH FROM clock_timestamp() - statement_timestamp()) * 1000""",
+        (GROUPING_LOCK_KEY,),
+    ).fetchone()
+    acquired_at = time.perf_counter()
+    total_ms = round((acquired_at - t0) * 1000)
+    lock_ms = round(float(row[1]))
+    return acquired_at, {"lockWaitMs": lock_ms, "preLockMs": max(0, total_ms - lock_ms)}
+
+
+def _log_lock_timing(job: str, **fields) -> None:
+    """One JSON line per lock-holding transaction, searchable by "grouping_lock"."""
+    print(json.dumps({"event": "grouping_lock", "job": job, **fields}), flush=True)
+
+
 def _refresh_group_centroid(cur, group_id: str) -> None:
-    """Recompute a single FaceGroup's quality-weighted centroid and faceCount."""
-    rows = cur.execute(
-        """SELECT embedding::text, "qualityScore"
-           FROM "Face"
-           WHERE "groupId" = %s AND embedding IS NOT NULL AND "modelName" = %s""",
-        (group_id, MODEL_NAME),
-    ).fetchall()
-    if not rows:
-        cur.execute(
-            """UPDATE "FaceGroup" SET "faceCount" = 0, centroid = NULL, "updatedAt" = now() WHERE id = %s""",
-            (group_id,),
-        )
-        return
+    """Recompute a single FaceGroup's quality-weighted centroid and faceCount.
 
-    embs = [l2_normalize(_from_pgvec(r[0])) for r in rows]
-    weights = np.asarray([max(0.2, float(r[1])) for r in rows], dtype=np.float32)[:, None]
-    centroid = l2_normalize((np.stack(embs, axis=0) * weights).sum(axis=0))
-
+    Runs entirely in Postgres: this is called while holding the grouping lock, and large
+    groups are megabytes of embeddings to download. avg() rather than sum() because it
+    accumulates in double precision; the scale cancels out in the final l2_normalize.
+    An empty group gets faceCount 0 and a NULL centroid.
+    """
     cur.execute(
         """UPDATE "FaceGroup"
-           SET "faceCount" = %s, centroid = %s::vector, "updatedAt" = now()
+           SET ("faceCount", centroid, "updatedAt") = (
+               SELECT count(*),
+                      l2_normalize(avg(
+                          l2_normalize(embedding)
+                          * array_fill(
+                              GREATEST(0.2, "qualityScore")::real,
+                              ARRAY[vector_dims(embedding)]
+                          )::vector
+                      )),
+                      now()
+               FROM "Face"
+               WHERE "groupId" = %s AND embedding IS NOT NULL AND "modelName" = %s
+           )
            WHERE id = %s""",
-        (len(rows), _to_pgvec(centroid), group_id),
+        (group_id, MODEL_NAME, group_id),
     )
 
 
@@ -537,7 +562,7 @@ def process_media(media_id: str) -> dict:
         auto_tagged = 0
         with _db() as conn:
             with conn.cursor() as cur:
-                cur.execute("SELECT pg_advisory_xact_lock(%s)", (GROUPING_LOCK_KEY,))
+                lock_acquired_at, lock_waits = _acquire_grouping_lock(cur)
                 params = _load_settings(cur)
 
                 # Snapshot old group IDs and guest declines before clearing unlocked faces on reprocess
@@ -779,8 +804,10 @@ def process_media(media_id: str) -> dict:
                             ),
                         )
 
+                t_refresh = time.perf_counter()
                 for gid in groups_to_refresh:
                     _refresh_group_centroid(cur, gid)
+                refresh_ms = round((time.perf_counter() - t_refresh) * 1000)
 
                 cur.execute(
                     """UPDATE "Media"
@@ -797,6 +824,18 @@ def process_media(media_id: str) -> dict:
                     (w, h, full_key, display_key, thumb_key, exif_taken, media_id),
                 )
             conn.commit()
+            lock_held_ms = round((time.perf_counter() - lock_acquired_at) * 1000)
+
+        _log_lock_timing(
+            "process",
+            mediaId=media_id,
+            **lock_waits,
+            lockHeldMs=lock_held_ms,
+            refreshMs=refresh_ms,
+            groupsRefreshed=len(groups_to_refresh),
+            faces=len(extracted),
+            totalMs=round((time.perf_counter() - t_start) * 1000),
+        )
 
         if cache_hit:
             _redis_del_precompute(media_id)
@@ -831,7 +870,7 @@ def regroup_all() -> dict:
     """
     with _db() as conn:
         with conn.cursor() as cur:
-            cur.execute("SELECT pg_advisory_xact_lock(%s)", (GROUPING_LOCK_KEY,))
+            lock_acquired_at, lock_waits = _acquire_grouping_lock(cur)
             params = _load_settings(cur)
 
             declines_by_face: dict[str, set[str]] = {}
@@ -972,6 +1011,8 @@ def regroup_all() -> dict:
                     [(_new_id("tag"), mid, gid, fid) for mid, gid, fid in retro_tags],
                 )
         conn.commit()
+        lock_held_ms = round((time.perf_counter() - lock_acquired_at) * 1000)
+    _log_lock_timing("regroup", **lock_waits, lockHeldMs=lock_held_ms, faces=len(all_faces))
     return {
         "regroupedFaces": len(all_faces),
         "groups": len(new_groups),
