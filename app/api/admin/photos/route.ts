@@ -1,12 +1,29 @@
-import { NextResponse } from 'next/server'
+import { after, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
-import { canViewAdminSession, isAdminSession } from '@/lib/auth'
+import { canViewAdminSession, getOptionalSession, isAdminSession } from '@/lib/auth'
 import { signR2ViewUrl } from '@/lib/r2'
 import { backfillAutoTagsForGuest } from '@/lib/faceAutoTag'
 import { enqueueFaceJobs, triggerGlobalRegroup } from '@/lib/faceQueue'
 import { attendingAnyEventWhere } from '@/lib/feedData'
+import { isWeddingEvent } from '@/lib/feedEvents'
+import { FEED_LATEST_KEY, feedRedis } from '@/lib/feedLatest'
+import { verifyUploadTicket } from '@/lib/uploadTicket'
 
 export const maxDuration = 800
+
+const MAX_PRO_IMPORT_BATCH = 100
+
+interface ProImportItem {
+  mediaId: string
+  r2OriginalKey: string
+  uploadTicket: string
+  filename?: string
+  mimeType?: string
+  fileSizeBytes?: number
+  contentHash?: string
+  takenAt?: string | null
+  sortOrder?: number
+}
 
 export async function GET() {
   if (!(await canViewAdminSession())) {
@@ -461,6 +478,101 @@ export async function POST(req: Request) {
       })
       await enqueueFaceJobs(items.map((i) => i.mediaId))
       return NextResponse.json({ ok: true, queued: items.length })
+    }
+
+    // Called once per batch: the first call creates the album post, later calls pass its postId.
+    case 'pro_import': {
+      const items = Array.isArray(body?.items) ? (body.items as ProImportItem[]) : []
+      if (items.length === 0 || items.length > MAX_PRO_IMPORT_BATCH) {
+        return NextResponse.json(
+          { error: `Send between 1 and ${MAX_PRO_IMPORT_BATCH} photos at a time.` },
+          { status: 400 }
+        )
+      }
+      const session = await getOptionalSession()
+      if (!session) {
+        return NextResponse.json({ error: 'Not authenticated' }, { status: 401 })
+      }
+      const ticketsValid = items.every((item) =>
+        verifyUploadTicket(item?.uploadTicket, {
+          familyId: session.family.id,
+          mediaId: item?.mediaId,
+          r2Key: item?.r2OriginalKey,
+          kind: 'photo',
+        })
+      )
+      if (!ticketsValid) {
+        return NextResponse.json(
+          { error: 'Invalid or expired upload authorization. Please re-upload.' },
+          { status: 403 }
+        )
+      }
+
+      // A batch saves atomically, so finding any of it means this is a retry of a request
+      // that succeeded but whose response was lost.
+      const alreadySaved = await db.media.findFirst({
+        where: { id: { in: items.map((i) => i.mediaId) } },
+        select: { postId: true },
+      })
+      if (alreadySaved) {
+        return NextResponse.json({ ok: true, postId: alreadySaved.postId })
+      }
+
+      const media = {
+        create: items.map((item, idx) => {
+          const takenAt = item.takenAt ? new Date(item.takenAt) : null
+          return {
+            id: item.mediaId,
+            kind: 'photo',
+            r2OriginalKey: item.r2OriginalKey,
+            originalFilename: item.filename ?? null,
+            mimeType: item.mimeType ?? 'image/jpeg',
+            fileSizeBytes: typeof item.fileSizeBytes === 'number' ? item.fileSizeBytes : null,
+            contentHash: item.contentHash ?? null,
+            takenAt: takenAt && !Number.isNaN(takenAt.getTime()) ? takenAt : null,
+            faceStatus: 'waiting',
+            sortOrder: typeof item.sortOrder === 'number' ? item.sortOrder : idx,
+          }
+        }),
+      }
+
+      let postId = typeof body?.postId === 'string' && body.postId ? body.postId : null
+      if (postId) {
+        const album = await db.post.findFirst({
+          where: { id: postId, isProfessional: true },
+          select: { id: true },
+        })
+        if (!album) {
+          return NextResponse.json({ error: 'Album not found' }, { status: 404 })
+        }
+        await db.post.update({ where: { id: postId }, data: { media } })
+      } else {
+        const postingGuest =
+          session.family.guests.find((g) => g.id === session.guestId) ?? session.family.guests[0]
+        if (!postingGuest) {
+          return NextResponse.json({ error: 'No guest found for this family.' }, { status: 400 })
+        }
+        const credit =
+          typeof body?.photographerCredit === 'string' ? body.photographerCredit.trim() : ''
+        const caption = typeof body?.caption === 'string' ? body.caption.trim() : ''
+        const event = typeof body?.event === 'string' ? body.event : null
+        const post = await db.post.create({
+          data: {
+            postedByGuestId: postingGuest.id,
+            caption: caption.slice(0, 2000) || null,
+            event: isWeddingEvent(event) ? event : null,
+            isProfessional: true,
+            photographerCredit: credit.slice(0, 200) || 'Wedding Photographer',
+            media,
+          },
+          select: { id: true, createdAt: true },
+        })
+        postId = post.id
+        feedRedis?.set(FEED_LATEST_KEY, post.createdAt.toISOString()).catch(() => {})
+      }
+
+      after(() => enqueueFaceJobs(items.map((i) => i.mediaId)))
+      return NextResponse.json({ ok: true, postId })
     }
 
     case 'delete_seed': {
