@@ -1,5 +1,6 @@
 import { redirect } from 'next/navigation'
 import { getOptionalAuthenticatedFamily } from '@/lib/auth'
+import { safeRedirectPath } from '@/lib/safeRedirect'
 import LoginForm from '@/app/rsvp/LoginForm'
 
 interface LoginPageProps {
@@ -10,7 +11,7 @@ interface LoginPageProps {
 
 export default async function LoginPage({ searchParams }: LoginPageProps) {
   const { redirect: redirectParam } = await searchParams
-  const safeRedirect = (redirectParam && redirectParam.startsWith('/')) ? redirectParam : '/rsvp'
+  const safeRedirect = safeRedirectPath(redirectParam, '/rsvp')
 
   // If already logged in, redirect straight to target page
   const family = await getOptionalAuthenticatedFamily()

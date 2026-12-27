@@ -21,6 +21,7 @@ import {
   parseRsvpAnswer,
 } from '@/lib/guestFields'
 import { sendAdminPushNotification } from '@/lib/push'
+import { safeRedirectPath } from '@/lib/safeRedirect'
 import { closestCode, IMPERSONATION_COOKIE } from '@/lib/analytics'
 import { getRequestContext, linkVisitorToFamily, recordServerEvent } from '@/lib/analyticsServer'
 import { Redis } from '@upstash/redis'
@@ -50,8 +51,7 @@ if (redisUrl && redisToken) {
 
 export async function loginFamily(prevState: unknown, formData: FormData) {
   const password = formData.get('password') as string
-  const rawRedirectUrl = formData.get('redirectUrl') as string | null
-  const redirectUrl = (rawRedirectUrl && rawRedirectUrl.startsWith('/')) ? rawRedirectUrl : '/rsvp'
+  const redirectUrl = safeRedirectPath(formData.get('redirectUrl'), '/rsvp')
 
   if (!password) {
     return { error: 'Please enter a password' }
@@ -208,9 +208,7 @@ export async function loginFamily(prevState: unknown, formData: FormData) {
 }
 
 export async function logoutFamily(redirectUrlOrFormData?: string | FormData) {
-  const redirectUrl = typeof redirectUrlOrFormData === 'string' && redirectUrlOrFormData.startsWith('/')
-    ? redirectUrlOrFormData
-    : '/login'
+  const redirectUrl = safeRedirectPath(redirectUrlOrFormData, '/login')
 
   const analyticsCtx = await getRequestContext()
   after(() => recordServerEvent(analyticsCtx, { type: 'logout', data: { impersonating: !!analyticsCtx.impersonatorId } }))
